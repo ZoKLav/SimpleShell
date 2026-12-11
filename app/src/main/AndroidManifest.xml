@@ -1,0 +1,33 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.zoeykl.simpleshell" android:versionCode="15" android:versionName="0.15">
+ <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
+ <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+ <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+ <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+ <uses-permission android:name="android.permission.BIND_APPWIDGET"/>
+ <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+ <application android:label="SimpleShell" android:icon="@drawable/shell" android:theme="@android:style/Theme.Material.NoActionBar" android:resizeableActivity="true" android:allowBackup="false">
+  <activity android:name=".Home" android:exported="true" android:launchMode="singleTask" android:configChanges="keyboardHidden|screenSize|smallestScreenSize|orientation|screenLayout" android:windowSoftInputMode="adjustResize">
+   <layout android:defaultWidth="1024dp" android:defaultHeight="640dp" android:gravity="center"/>
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+   <intent-filter>
+    <action android:name="com.zoeykl.simpleshell.action.OPEN_FILES"/>
+    <action android:name="com.zoeykl.simpleshell.action.OPEN_CONTROL_PANEL"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+   </intent-filter>
+  </activity>
+  <receiver android:name=".Startup" android:enabled="false" android:exported="false">
+   <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
+  </receiver>
+  <provider android:name=".ShareFile" android:authorities="com.zoeykl.simpleshell.files" android:exported="false" android:grantUriPermissions="true"/>
+  <service android:name=".Notices" android:label="SimpleShell notification area" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+   <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+  </service>
+ </application>
+</manifest>
