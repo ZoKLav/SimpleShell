@@ -25,6 +25,7 @@ final class RootWifi {
     static final class Status {
         boolean enabled;
         String ssid="";
+        String scanIssue,savedIssue;
         final List<AccessPoint> nearby=new ArrayList<>();
         final List<Saved> saved=new ArrayList<>();
     }
@@ -36,11 +37,15 @@ final class RootWifi {
         for(String line:status.split("\n")){
             if(line.startsWith("Wifi is enabled")){result.enabled=true;recognized=true;}
             if(line.startsWith("Wifi is disabled")){result.enabled=false;recognized=true;}
-            if(line.startsWith("Wifi is connected to ")&&result.ssid.isEmpty())
-                result.ssid=line.substring("Wifi is connected to ".length());
+            if(line.startsWith("Wifi is connected to ")&&result.ssid.isEmpty()){
+                result.ssid=line.substring("Wifi is connected to ".length()).trim();
+                if(result.ssid.length()>=2&&result.ssid.startsWith("\"")&&result.ssid.endsWith("\""))
+                    result.ssid=result.ssid.substring(1,result.ssid.length()-1);
+                if(result.ssid.equalsIgnoreCase("<unknown ssid>"))result.ssid="";
+            }
         }
         if(!recognized)throw new IOException("Android did not return a compatible Wi-Fi status.");
-        if(result.enabled){
+        if(result.enabled)try{
             Map<String,AccessPoint> strongest=new LinkedHashMap<>();
             for(String row:command("list-scan-results").split("\n")){
                 Matcher columns=SCAN.matcher(row);
@@ -55,10 +60,16 @@ final class RootWifi {
             }
             result.nearby.addAll(strongest.values());
             result.nearby.sort(Comparator.comparingInt((AccessPoint ap)->ap.signal).reversed());
+        }catch(IOException error){
+            result.scanIssue=error.getMessage();
         }
-        for(String row:command("list-networks").split("\n")){
-            Matcher columns=SAVED.matcher(row);
-            if(columns.matches())result.saved.add(new Saved(Integer.parseInt(columns.group(1)),columns.group(2).trim(),columns.group(3)));
+        try{
+            for(String row:command("list-networks").split("\n")){
+                Matcher columns=SAVED.matcher(row);
+                if(columns.matches())result.saved.add(new Saved(Integer.parseInt(columns.group(1)),columns.group(2).trim(),columns.group(3)));
+            }
+        }catch(IOException error){
+            result.savedIssue=error.getMessage();
         }
         return result;
     }
@@ -96,11 +107,20 @@ final class RootWifi {
     private static String quote(String value){return "'"+value.replace("'","'\\''")+"'";}
 
     private static String command(String operation)throws IOException{
+        boolean credential=operation.startsWith("connect-network ");
+        String marker="SimpleShell Wi-Fi root ready";
+        String preamble="[ \"$(/system/bin/id -u)\" = 0 ] || exit 1; printf '%s\\n' '"+marker+"'; ";
+        String command="exec /system/bin/cmd wifi "+operation;
         Process process=null;
         FutureTask<String> output=null;
         try{
             // Use stdin so the root launcher itself does not retain Wi-Fi credentials in its arguments.
-            process=new ProcessBuilder("su","-c","/system/bin/sh").redirectErrorStream(true).start();
+            try{
+                process=new ProcessBuilder("su","-c",preamble+(credential?"exec /system/bin/sh":command))
+                        .redirectErrorStream(true).start();
+            }catch(IOException unavailable){
+                throw new IOException("SimpleShell could not start su.");
+            }
             Process running=process;
             output=new FutureTask<>(()->{
                 StringBuilder result=new StringBuilder();
@@ -109,20 +129,29 @@ final class RootWifi {
                         if(result.length()<65536)result.append(line).append('\n');
                     }
                 }
-                if(running.waitFor()!=0)throw new IOException("Root Wi-Fi command failed or was denied.");
+                running.waitFor();
                 return result.toString();
             });
             new Thread(output,"SimpleShell Wi-Fi response").start();
             try(OutputStream writer=process.getOutputStream()){
-                writer.write(("exec /system/bin/cmd wifi "+operation+"\n").getBytes(StandardCharsets.UTF_8));
+                if(credential)writer.write((command+"\n").getBytes(StandardCharsets.UTF_8));
+            }catch(IOException pipe){
+                if(!credential)throw pipe;
             }
             String text=output.get(12,TimeUnit.SECONDS);
-            String lower=text.toLowerCase(Locale.ROOT);
-            if(lower.contains("securityexception")||lower.contains("permission denial")||lower.contains("unknown command"))
-                throw new IOException("This Wi-Fi command is unavailable on this Android build.");
-            return text;
+            int start=text.indexOf(marker+"\n");
+            if(start<0)throw new IOException("SimpleShell did not receive root access from su.");
+            String response=text.substring(start+marker.length()+1);
+            String firstLine=response.trim().split("\n",2)[0].toLowerCase(Locale.ROOT);
+            if(firstLine.startsWith("unknown command")||firstLine.startsWith("can't find service"))
+                throw new IOException("This Android build does not provide that Wi-Fi command.");
+            if(firstLine.startsWith("exception occurred")||firstLine.startsWith("java.lang.securityexception")
+                    ||firstLine.startsWith("permission denial"))
+                throw new IOException("Android rejected the Wi-Fi command after root was granted.");
+            if(running.exitValue()!=0)throw new IOException("Android could not complete the Wi-Fi command.");
+            return response;
         }catch(TimeoutException e){throw new IOException("The root Wi-Fi request timed out.");}
-        catch(ExecutionException e){throw new IOException("Root Wi-Fi command failed or was denied.");}
+        catch(ExecutionException e){throw new IOException("Could not read the Android Wi-Fi response.");}
         catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("Wi-Fi request was interrupted.");}
         finally{
             if(process!=null)process.destroy();

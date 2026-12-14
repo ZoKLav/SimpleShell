@@ -3,85 +3,128 @@ package com.zoeykl.simpleshell;
 import android.content.Intent;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.method.PasswordTransformationMethod;
 import android.view.View;
+import android.view.Gravity;
+import android.graphics.*;
 import android.widget.*;
 import java.io.IOException;
 
 final class WifiPane extends LinearLayout {
     final Desk desk;
     final LinearLayout networks;
-    final TextView status, power, refresh;
+    final TextView status, heading, power, refresh;
+    final boolean flyout;
     RootWifi.Status latest;
-    boolean busy,saved;
+    boolean busy,initialScan;
+    final boolean saved;
 
     static void open(Desk desk){
-        for(Desk.Pane existing:desk.panes){
-            if(existing.body instanceof WifiPane){
-                desk.dismissMenu();existing.focusPane();((WifiPane)existing.body).load(false);return;
-            }
+        if(desk.menu instanceof FrameLayout&&((FrameLayout)desk.menu).getChildAt(0) instanceof WifiPane){
+            desk.dismissMenu();return;
         }
-        desk.pane("Wi-Fi",new WifiPane(desk),460,494,-1);
+        WifiPane panel=new WifiPane(desk,true,false);
+        panel.showFlyout();panel.load(false);
     }
 
-    private WifiPane(Desk desk){
-        super(desk.c);this.desk=desk;setOrientation(VERTICAL);
+    private void showFlyout(){desk.popup(this,355,426,Gravity.END);}
+
+    WifiPane(Desk desk,boolean flyout,boolean saved){
+        super(desk.c);this.desk=desk;this.flyout=flyout;this.saved=saved;setOrientation(VERTICAL);
         LinearLayout toolbar=desk.row(false);
         toolbar.setBackground(new Glass(Glass.BAR,desk.dp(5)));
+        heading=desk.label("Wi-Fi",16);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);heading.setSingleLine();
+        toolbar.addView(heading,desk.flex());
         power=desk.button("Wi-Fi",this::togglePower);
-        refresh=desk.button("Scan",()->load(true));
-        toolbar.addView(power,desk.dp(111),-1);
-        toolbar.addView(refresh,desk.dp(72),-1);
-        toolbar.addView(desk.button("Nearby",()->{saved=false;render();}),desk.dp(78),-1);
-        toolbar.addView(desk.button("Saved",()->{saved=true;render();}),desk.dp(76),-1);
-        addView(toolbar,-1,desk.dp(42));
-        status=desk.label("",14);status.setPadding(desk.dp(12),desk.dp(5),desk.dp(12),desk.dp(5));
+        if(!flyout)toolbar.addView(power,desk.dp(120),-1);
+        refresh=ControlChrome.button(desk,"↻",()->load(true));
+        refresh.setTextSize(21);
+        refresh.setContentDescription("Refresh wireless networks");
+        toolbar.addView(refresh,desk.dp(48),-1);
+        addView(toolbar,-1,desk.dp(48));
+        status=desk.label("",13);status.setTextColor(0xffd2cdd0);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addView(status,-1,-2);
+        LinearLayout well=desk.row(true);
+        well.setBackground(new Glass(Glass.WELL,desk.dp(6)));
+        TextView section=desk.label(saved?"Saved networks":"Nearby networks",13);
+        well.addView(section);
         networks=desk.row(true);networks.setPadding(desk.dp(5),0,desk.dp(5),0);
-        addView(desk.scroll(networks),desk.fill());
+        ScrollView list=desk.scroll(networks);
+        list.setNestedScrollingEnabled(true);
+        well.addView(list,desk.fill());
+        addView(well,desk.fill());
         LinearLayout bottom=desk.row(false);
-        bottom.addView(desk.button("Join hidden network…",this::hidden),desk.flex());
-        bottom.addView(desk.button("Android settings",()->desk.open(new Intent(Settings.ACTION_WIFI_SETTINGS))),desk.dp(144),-1);
-        addView(bottom,-1,desk.dp(42));
-        if(desk.h.p.getBoolean("wifiRoot",false))load(false);else render();
+        bottom.setBackground(new Glass(Glass.BAR,desk.dp(5)));
+        if(flyout){
+            bottom.addView(desk.center("Network and Sharing Center",()->NetworkSettings.center(desk.control())),desk.flex());
+        }else{
+            View hidden=desk.button("Join hidden network…",this::hidden);
+            if(!saved)bottom.addView(hidden,desk.flex());
+            bottom.addView(desk.button(saved?"Nearby networks":"Saved networks",()->{
+                Control panel=desk.control();
+                if(saved)NetworkSettings.wireless(panel);else NetworkSettings.saved(panel);
+            }),desk.flex());
+        }
+        addView(bottom,-1,desk.dp(48));
     }
 
     private void render(){
         networks.removeAllViews();
-        boolean access=desk.h.p.getBoolean("wifiRoot",false);
         power.setEnabled(!busy&&latest!=null);
-        refresh.setEnabled(!busy&&access);
-        if(!access){
-            status.setText("Root access is needed for Wi-Fi controls.");
-            networks.addView(desk.button("Enable root Wi-Fi controls…",()->desk.confirm(
-                    "Allow SimpleShell to scan for and manage Wi-Fi networks through Android’s root Wi-Fi service?",()->{
-                desk.h.p.edit().putBoolean("wifiRoot",true).apply();
-                load(false);
-            })));
-            return;
-        }
+        refresh.setEnabled(!busy);
         if(latest==null){
             if(!busy && status.length()==0)status.setText("Reading Wi-Fi status…");
             return;
         }
         power.setText(latest.enabled?"Turn Wi-Fi off":"Turn Wi-Fi on");
-        if(!busy)status.setText(latest.enabled?(latest.ssid.isEmpty()?"Wi-Fi on • No active connection":"Connected to "+latest.ssid):"Wi-Fi off");
+        heading.setText(latest.enabled?(latest.ssid.isEmpty()?"Not connected":latest.ssid):"Wi-Fi off");
+        if(!busy)status.setText(latest.enabled?(latest.ssid.isEmpty()
+                ?(latest.nearby.isEmpty()?"Wi-Fi is on":"Connections available"):"Connected"):"Wireless is disabled");
         if(saved){
-            if(latest.saved.isEmpty())networks.addView(desk.label("No saved Wi-Fi networks.",14));
+            if(latest.savedIssue!=null)networks.addView(desk.label(latest.savedIssue,13));
+            else if(latest.saved.isEmpty())networks.addView(desk.label("No saved Wi-Fi networks.",14));
             for(RootWifi.Saved network:latest.saved){
                 LinearLayout row=desk.row(false);
                 row.addView(desk.label(network.name+"   ·   "+network.security,14),desk.flex());
-                row.addView(desk.center("Forget…",()->desk.ask("Forget "+network.name+"?",
+                row.setBackground(new Glass(Glass.ROW,desk.dp(5)));
+                row.addView(ControlChrome.button(desk,"Forget…",()->desk.ask("Forget "+network.name+"?",
                         "Android will remove the saved Wi-Fi credentials.", "Forget",()->request("Forgetting network…",()->RootWifi.forget(network.id),false))),desk.dp(92),desk.dp(44));
                 networks.addView(row,-1,desk.dp(44));
             }
         }else if(latest.enabled){
-            if(latest.nearby.isEmpty())networks.addView(desk.label("No nearby networks. Try Scan.",14));
+            if(latest.scanIssue!=null)networks.addView(desk.label(latest.scanIssue,13));
+            else if(latest.nearby.isEmpty()&&!busy)networks.addView(desk.label("No nearby networks. Refresh to scan.",14));
             for(RootWifi.AccessPoint ap:latest.nearby){
-                String detail=(ap.signal>=-58?"Strong":ap.signal>=-72?"Fair":"Weak")+" • "+ap.frequency+" MHz";
-                TextView row=desk.button(ap.name+"\n"+ap.security.toUpperCase(java.util.Locale.ROOT)+"   ·   "+detail,
+                boolean connected=ap.name.equals(latest.ssid);
+                LinearLayout row=desk.row(false);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(new Glass(connected?Glass.ROW_ACTIVE:Glass.ROW,desk.dp(5)));
+                TextView name=desk.button(ap.name+"\n"+(connected?"Connected":ap.security.equals("unsupported")
+                        ?"Use Android Wi-Fi settings":ap.security.toUpperCase(java.util.Locale.ROOT)),
                         ()->join(ap.name,ap.security,false));
-                row.setSingleLine(false);row.setMaxLines(2);
-                networks.addView(row,-1,desk.dp(55));
+                name.setSingleLine(false);name.setMaxLines(2);name.setEnabled(!busy&&!connected);
+                row.addView(name,desk.flex());
+                int accent=desk.h.p.getInt("shellAccent",Personalization.RED);
+                int strength=ap.signal>=-55?5:ap.signal>=-65?4:ap.signal>=-72?3:ap.signal>=-82?2:1;
+                View signal=new View(desk.c){
+                    final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+                    @Override protected void onDraw(Canvas canvas){
+                        float u=Math.min(getWidth(),getHeight())/34f;
+                        float x=(getWidth()-27*u)/2f,b=getHeight()/2f+8*u;
+                        for(int i=0;i<5;i++){
+                            paint.setColor(i<strength?Appearance.blend(accent,0xfff4eff0,.72f):Glass.tint(0xff71616a));
+                            float left=x+i*5.5f*u;
+                            canvas.drawRoundRect(left,b-(4+i*3.5f)*u,left+3.5f*u,b,u,u,paint);
+                        }
+                    }
+                };
+                signal.setContentDescription("Signal "+strength+" out of 5");
+                row.addView(signal,desk.dp(39),-1);
+                LinearLayout.LayoutParams placement=new LinearLayout.LayoutParams(-1,desk.dp(50));
+                placement.bottomMargin=desk.dp(4);
+                networks.addView(row,placement);
             }
         }
     }
@@ -96,18 +139,59 @@ final class WifiPane extends LinearLayout {
 
     private void hidden(){
         if(latest==null||!latest.enabled){desk.toast("Wi-Fi must be on before joining.");return;}
-        desk.edit("Hidden network name","",name->{
-            LinearLayout options=desk.row(true);
-            for(String type:new String[]{"wpa2","wpa3","owe","open"})options.addView(desk.button(type.toUpperCase(java.util.Locale.ROOT),()->{
-                desk.hideSheet();join(name,type,true);
-            }));
-            desk.sheet("Network security",options,"Close",null);
+        LinearLayout form=desk.row(true);
+        EditText name=new EditText(desk.c);
+        name.setSingleLine();
+        name.setHint("Network name (SSID)");
+        name.setTextColor(desk.ink);
+        form.addView(name);
+        String[] types={"wpa2","wpa3","owe","open"};
+        Spinner security=new Spinner(desk.c);
+        ArrayAdapter<String> options=new ArrayAdapter<>(desk.c,android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"WPA2 Personal","WPA3 Personal","Enhanced Open","Open"});
+        security.setAdapter(options);
+        form.addView(desk.label("Security type",13));
+        form.addView(security);
+        EditText password=passwordField();
+        form.addView(password);
+        CheckBox show=new CheckBox(desk.c);
+        show.setText("Show password");
+        show.setTextColor(desk.ink);
+        show.setOnCheckedChangeListener((button,checked)->{
+            password.setTransformationMethod(checked?null:PasswordTransformationMethod.getInstance());
+            password.setSelection(password.length());
         });
+        form.addView(show);
+        security.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> list,View item,int position,long id){
+                password.setVisibility(position<2?VISIBLE:GONE);
+                show.setVisibility(position<2?VISIBLE:GONE);
+            }
+            public void onNothingSelected(AdapterView<?> list){}
+        });
+        desk.sheet("Manually connect to a wireless network",form,"Connect",()->{
+            String type=types[security.getSelectedItemPosition()];
+            String ssid=name.getText().toString();
+            String secret=password.getText().toString();
+            password.setText("");
+            request("Connecting…",()->RootWifi.join(ssid,type,secret,true),true);
+        });
+    }
+
+    private EditText passwordField(){
+        EditText password=new EditText(desk.c);
+        password.setSingleLine();
+        password.setTextColor(desk.ink);
+        password.setHint("Wi-Fi password");
+        password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        return password;
     }
 
     private void join(String ssid,String security,boolean hidden){
         if(security.equals("unsupported")){
-            desk.info("Wi-Fi","This network requires a security mode handled by Android Settings.");
+            desk.ask("Connect to "+ssid,"This security mode is managed by Android Wi-Fi settings.","Open settings",
+                    ()->desk.open(new Intent(Settings.ACTION_WIFI_SETTINGS)));
             return;
         }
         if(security.equals("open")||security.equals("owe")){
@@ -115,10 +199,7 @@ final class WifiPane extends LinearLayout {
                     ()->request("Connecting…",()->RootWifi.join(ssid,security,"",hidden),true));
             return;
         }
-        EditText password=new EditText(desk.c);
-        password.setSingleLine();password.setTextColor(desk.ink);password.setHint("Wi-Fi password");
-        password.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        EditText password=passwordField();
         desk.sheet("Join "+ssid,password,"Join",()->{
             String secret=password.getText().toString();
             password.setText("");
@@ -127,13 +208,18 @@ final class WifiPane extends LinearLayout {
         password.requestFocus();
     }
 
-    private void load(boolean rescan){
-        if(desk.h.p.getBoolean("wifiRoot",false))request(rescan?"Scanning…":"Reading Wi-Fi…",rescan?RootWifi::scan:null,rescan);
+    void load(boolean rescan){
+        boolean scan=rescan&&(latest==null||latest.enabled);
+        request(scan?"Scanning…":"Reading Wi-Fi…",scan?RootWifi::scan:null,scan);
     }
 
     private interface Action{void run()throws IOException;}
     private void request(String pending,Action action,boolean followUp){
         if(busy||desk.h.worker.isShutdown())return;
+        if(flyout&&getParent()!=desk.menu){
+            if(getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)getParent()).removeView(this);
+            showFlyout();
+        }
         busy=true;status.setText(pending);render();
         desk.h.worker.execute(()->{
             RootWifi.Status result=null;
@@ -151,6 +237,10 @@ final class WifiPane extends LinearLayout {
                 render();
                 if(error!=null){status.setText(error);desk.h.log("Wi-Fi","A Wi-Fi operation failed");}
                 else if(followUp)postDelayed(()->{if(isAttachedToWindow())load(false);},2200);
+                else if(!saved&&!initialScan&&next!=null&&next.enabled&&next.scanIssue==null&&next.nearby.isEmpty()){
+                    initialScan=true;
+                    load(true);
+                }
             });
         });
     }

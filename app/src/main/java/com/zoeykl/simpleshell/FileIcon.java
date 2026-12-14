@@ -10,13 +10,22 @@ final class FileIcon extends Drawable {
   private final boolean folder;
   private final String extension;
   private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private int tint;
+  private final int tint;
+  private final Home home;
   private int opacity = 255;
 
   FileIcon(boolean folder, String extension, int tint) {
     this.folder = folder;
     this.extension = extension;
     this.tint = tint;
+    this.home = null;
+  }
+
+  FileIcon(boolean folder, String extension, Home home) {
+    this.folder = folder;
+    this.extension = extension;
+    this.tint = Color.TRANSPARENT;
+    this.home = home;
   }
 
   @Override
@@ -25,7 +34,8 @@ final class FileIcon extends Drawable {
     int save = canvas.save();
     canvas.translate(b.left, b.top);
     canvas.scale(b.width() / 48f, b.height() / 48f);
-    paint.setColor(tint);
+    int color = home == null ? tint : home.theme.color(folder ? "folderColor" : "fileColor");
+    paint.setColor(color);
     paint.setAlpha(opacity);
     paint.setStyle(Paint.Style.FILL);
     Path path = new Path();
@@ -38,9 +48,16 @@ final class FileIcon extends Drawable {
       path.lineTo(4, 38);
       path.close();
       canvas.drawPath(path, paint);
-      paint.setColor(Appearance.blend(tint, Color.WHITE, 0.2f));
+      paint.setColor(Appearance.blend(color, Color.WHITE, .20f));
+      if (Glass.isGlossy()) {
+        paint.setShader(new LinearGradient(0, 20, 0, 39, new int[]{
+            Appearance.blend(color, Color.WHITE, .48f), Appearance.blend(color, Color.WHITE, .24f),
+            color, Appearance.blend(color, Color.BLACK, .22f)
+        }, new float[]{0, .43f, .48f, 1}, Shader.TileMode.CLAMP));
+      }
       paint.setAlpha(opacity);
       canvas.drawRoundRect(4, 20, 44, 39, 3, 3, paint);
+      paint.setShader(null);
     } else {
       path.moveTo(10, 5);
       path.lineTo(29, 5);

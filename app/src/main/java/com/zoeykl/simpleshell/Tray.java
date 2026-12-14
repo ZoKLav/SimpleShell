@@ -5,7 +5,6 @@ import android.content.pm.ApplicationInfo;
 import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.net.*;
-import android.os.BatteryManager;
 import android.service.notification.StatusBarNotification;
 import android.view.*;
 import android.widget.*;
@@ -19,6 +18,8 @@ final class Tray extends LinearLayout {
     private final TextView overflow;
     private String promotionKey="";
     private final Symbol bell, battery, network;
+    private LinearLayout powerFlyout;
+    private BatteryStatus powerStatus;
     private final TextView clock;
 
     Tray(Desk desk) {
@@ -71,12 +72,7 @@ final class Tray extends LinearLayout {
         if(!value.contentEquals(clock.getText()))clock.setText(value);
         clock.setContentDescription("Calendar — "+DateFormat.getDateTimeInstance().format(now.getTime()));
 
-        BatteryManager power=desk.h.getSystemService(BatteryManager.class);
-        battery.value=power.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-        battery.charging=power.isCharging();
-        battery.setTooltipText(batteryLabel());
-        battery.setContentDescription(batteryLabel());
-        battery.invalidate();
+        refreshBattery();
 
         ConnectivityManager manager=desk.h.getSystemService(ConnectivityManager.class);
         Network active=manager.getActiveNetwork();
@@ -149,23 +145,23 @@ final class Tray extends LinearLayout {
             for(String name:notices.keySet()){
                 boolean pinned=desk.h.p.getStringSet("trayPins",Collections.emptySet()).contains(name);
                 LinearLayout group=desk.row(false);
-                group.addView(desk.decorate(desk.button(appLabel(name),()->desk.notifications(name)),appIcon(name),false),desk.flex());
-                TextView promote=desk.center(pinned?"−":"＋",()->{
+                group.addView(desk.decorate(desk.menuOption(appLabel(name),()->desk.notifications(name)),appIcon(name),false),desk.flex());
+                TextView promote=ControlChrome.button(desk,pinned?"−":"＋",()->{
                     desk.h.toggle("trayPins",name,!pinned);
                     refresh();
                     showTrayApps();
                 });
                 promote.setContentDescription(pinned?"Hide "+appLabel(name)+" icon":"Pin "+appLabel(name)+" icon");
                 promote.setTooltipText(pinned?"Hide from taskbar":"Pin to taskbar");
-                group.addView(promote,desk.dp(38),-1);
-                rows.addView(group,-1,desk.dp(42));
+                group.addView(promote,desk.dp(48),-1);
+                rows.addView(group,-1,desk.dp(53));
             }
         }
         boolean hasMinimized=false;
         for(Desk.Pane pane:desk.panes)if(pane.getVisibility()==View.GONE)hasMinimized=true;
         if(hasMinimized)rows.addView(desk.label("Minimized windows",13));
         for(Desk.Pane pane:desk.panes)
-            if(pane.getVisibility()==View.GONE)rows.addView(desk.button("Restore "+pane.task.getText(),()->{
+            if(pane.getVisibility()==View.GONE)rows.addView(desk.menuOption("Restore "+pane.task.getText(),android.R.drawable.ic_menu_view,()->{
                 desk.dismissMenu();pane.focusPane();
             }));
         if(desk.h.p.getBoolean("trayProcesses",false)&&desk.h.monitor.snapshot!=null){
@@ -176,13 +172,13 @@ final class Tray extends LinearLayout {
                 if(row.app==null || (row.app.flags&ApplicationInfo.FLAG_SYSTEM)!=0
                         || row.app.packageName.equals(desk.h.getPackageName()) || !running.add(row.app.packageName))continue;
                 if(count++==0)rows.addView(desk.label("Running apps",14));
-                rows.addView(desk.decorate(desk.button(row.app.loadLabel(desk.h.getPackageManager()).toString(),
+                rows.addView(desk.decorate(desk.menuOption(row.app.loadLabel(desk.h.getPackageManager()).toString(),
                         ()->TaskWindow.open(desk)),row.app.loadIcon(desk.h.getPackageManager()),false));
             }
         }
-        rows.addView(desk.button("Task Manager",()->TaskWindow.open(desk)));
+        rows.addView(desk.menuOption("Task Manager",android.R.drawable.ic_menu_manage,()->TaskWindow.open(desk)));
         boolean enabled=desk.h.p.getBoolean("trayProcesses",false);
-        rows.addView(desk.button(enabled?"Hide running app icons":"Show running app icons via root",()->{
+        rows.addView(desk.menuOption(enabled?"Hide running app icons":"Show running app icons via root",android.R.drawable.ic_menu_preferences,()->{
             Runnable set=()->{
                 desk.h.p.edit().putBoolean("trayProcesses",!enabled)
                         .putBoolean("taskRoot",!enabled||desk.h.p.getBoolean("taskRoot",false)).apply();
@@ -195,16 +191,35 @@ final class Tray extends LinearLayout {
         popup(desk.scroll(rows),315,391);
     }
 
-    private String batteryLabel() {
-        return battery.value<0||battery.value>100?"Battery level unavailable":
-                "Battery "+battery.value+"%"+(battery.charging?" • Charging":"");
+    void refreshBattery(){
+        BatteryStatus next=BatteryStatus.read(desk.h,false);
+        boolean changed=powerStatus==null||!powerStatus.label().equals(next.label());
+        powerStatus=next;
+        battery.value=powerStatus.level;
+        battery.plugged=powerStatus.plugged();
+        battery.setTooltipText(powerStatus.label());
+        battery.setContentDescription(powerStatus.label());
+        battery.invalidate();
+        if(changed&&powerFlyout!=null&&powerFlyout.isAttachedToWindow())renderBattery(powerFlyout);
     }
 
     private void batteryDetails() {
-        LinearLayout rows=desk.row(true);
-        rows.addView(desk.label(batteryLabel(),17));
-        rows.addView(desk.button("Task Manager",()->TaskWindow.open(desk)));
-        popup(rows,258,113);
+        if(powerFlyout!=null&&powerFlyout.isAttachedToWindow()){
+            desk.dismissMenu();
+            return;
+        }
+        powerStatus=BatteryStatus.read(desk.h,false);
+        LinearLayout panel=desk.row(true);
+        powerFlyout=panel;
+        renderBattery(panel);
+        popup(panel,310,164);
+    }
+
+    private void renderBattery(LinearLayout panel){
+        panel.removeAllViews();
+        panel.addView(PowerOptions.summary(desk,powerStatus),-1,-2);
+        panel.addView(desk.menuOption("Power Options",android.R.drawable.ic_menu_manage,
+                ()->PowerOptions.open(desk.control())));
     }
 
     private String networkLabel() {
@@ -215,12 +230,7 @@ final class Tray extends LinearLayout {
     private void networkDetails(){WifiPane.open(desk);}
 
     private void popup(View content,int width,int height) {
-        desk.popup(content,width,height);
-        FrameLayout overlay=(FrameLayout)desk.menu;
-        View view=overlay.getChildAt(0);
-        FrameLayout.LayoutParams layout=(FrameLayout.LayoutParams)view.getLayoutParams();
-        layout.gravity=Gravity.END|Gravity.BOTTOM;
-        view.setLayoutParams(layout);
+        desk.popup(content,width,height,Gravity.END);
     }
 
     void openCalendar(){calendar(Calendar.getInstance());}
@@ -231,12 +241,12 @@ final class Tray extends LinearLayout {
         Calendar today=Calendar.getInstance();
         LinearLayout body=desk.row(true);
         LinearLayout header=desk.row(false);
-        header.addView(desk.center("‹",()->shift(month,-1)),desk.dp(40),-1);
-        TextView title=desk.center(new SimpleDateFormat("MMMM yyyy",Locale.getDefault()).format(first.getTime()),
+        header.addView(ControlChrome.button(desk,"‹",()->shift(month,-1)),desk.dp(48),-1);
+        TextView title=ControlChrome.button(desk,new SimpleDateFormat("MMMM yyyy",Locale.getDefault()).format(first.getTime()),
                 ()->calendar(today));
         header.addView(title,desk.flex());
-        header.addView(desk.center("›",()->shift(month,1)),desk.dp(40),-1);
-        body.addView(header,-1,desk.dp(40));
+        header.addView(ControlChrome.button(desk,"›",()->shift(month,1)),desk.dp(48),-1);
+        body.addView(header,-1,desk.dp(48));
         int weekStart=first.getFirstDayOfWeek();
         String[] weekdays=new java.text.DateFormatSymbols().getShortWeekdays();
         LinearLayout headings=desk.row(false);
@@ -254,7 +264,7 @@ final class Tray extends LinearLayout {
             }
             body.addView(week,-1,desk.dp(30));
         }
-        popup(body,328,266);
+        popup(body,328,274);
     }
 
     private TextView dayLabel(String value) {
@@ -276,7 +286,7 @@ final class Tray extends LinearLayout {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final int type;
         int value;
-        boolean charging;
+        boolean charging,plugged;
         Symbol(Context context,int type) {super(context);this.type=type;}
         @Override protected void onDraw(Canvas c) {
             c.save();
@@ -288,12 +298,25 @@ final class Tray extends LinearLayout {
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeWidth(1.65f);
             if(type==2) {
-                c.drawRoundRect(-10,-5,8,5,1.5f,1.5f,paint);
-                c.drawLine(10,-2,10,2,paint);
+                float left=plugged?0:-5,right=plugged?9:5;
+                paint.setStrokeWidth(1.5f);
+                c.drawRoundRect(left,-8,right,9,1,1,paint);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(value>=0&&value<20?0xffff6479:charging?0xffa6dfac:0xfff4e9ed);
-                if(value>=0&&value<=100)c.drawRect(-8,-3,-8+14*value/100f,3,paint);
-                if(charging){paint.setColor(0xff39272d);c.drawLine(1,-4,-2,1,paint);c.drawLine(-2,1,2,1,paint);c.drawLine(2,1,-1,4,paint);}
+                c.drawRect(left+2,-10,right-2,-8,paint);
+                if(value>=0){
+                    paint.setColor(value<=10?0xfff395a0:0xfff4e9ed);
+                    c.drawRect(left+2,7-13*value/100f,right-2,7,paint);
+                }
+                if(plugged){
+                    paint.setColor(0xfff4e9ed);
+                    c.drawRoundRect(-11,-2,-3,3,1.4f,1.4f,paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    c.drawLine(-10,-5,-10,-2,paint);
+                    c.drawLine(-5,-5,-5,-2,paint);
+                    Path cable=new Path();
+                    cable.moveTo(-7,3);cable.cubicTo(-7,8,-10,8,-12,8);
+                    c.drawPath(cable,paint);
+                }
             } else if(type==1) {
                 if(value==2) {
                     c.drawRoundRect(-9,-7,9,5,2,2,paint);

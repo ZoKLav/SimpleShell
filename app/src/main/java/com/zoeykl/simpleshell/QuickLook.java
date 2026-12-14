@@ -41,7 +41,7 @@ final class QuickLook extends LinearLayout {
             toolbar.addView(desk.button("Previous",()->step(-1)),desk.dp(88),-1);
             toolbar.addView(desk.button("Next",()->step(1)),desk.dp(68),-1);
         }
-        if(entry.mime.startsWith("image/"))toolbar.addView(desk.button("Edit image…",()->GalleryPane.edit(desk,entry)),desk.dp(110),-1);
+        if(GalleryBrowser.isImage(entry))toolbar.addView(desk.button("Edit",()->GalleryPane.edit(desk,entry)),desk.dp(64),-1);
         addView(toolbar,-1,desk.dp(40));
         content=new FrameLayout(desk.c);
         addView(content,desk.fill());

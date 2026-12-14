@@ -62,9 +62,8 @@ final class Explorer extends LinearLayout {
             Entry e=getItem(i);
             LinearLayout line=d.row(false);line.setGravity(Gravity.CENTER_VERTICAL);
             line.setLayoutParams(new AbsListView.LayoutParams(-1,d.dp(36)));
-            line.setBackground(selectedItems.contains(e)?new Glass(Glass.SELECT,d.dp(4)):new android.graphics.drawable.ColorDrawable(i%2==0?0x09ffadb8:0));
-            int color=h.theme.color(e.folder?"folderColor":"fileColor");
-            ImageView icon=new ImageView(d.c);icon.setImageDrawable(new FileIcon(e.folder,ext(e.name),color));
+            line.setBackground(selectedItems.contains(e)?new Glass(Glass.SELECT,d.dp(4)):new android.graphics.drawable.ColorDrawable(i%2==0?0x0affffff:0));
+            ImageView icon=new ImageView(d.c);icon.setImageDrawable(new FileIcon(e.folder,ext(e.name),h));
             icon.setPadding(d.dp(5),d.dp(3),d.dp(5),d.dp(3));line.addView(icon,d.dp(34),-1);
             TextView name=d.label(displayName(e),14);
             name.setSingleLine();name.setEllipsize(TextUtils.TruncateAt.END);line.addView(name,d.flex());
@@ -102,7 +101,7 @@ final class Explorer extends LinearLayout {
         return suffix.isEmpty()?"File":suffix.toUpperCase(Locale.ROOT)+" file";
     }
     TextView column(String value){
-        TextView t=d.label(value,13);t.setSingleLine();t.setTextColor(0xffcdc2c6);t.setEllipsize(TextUtils.TruncateAt.END);
+        TextView t=d.label(value,13);t.setSingleLine();t.setTextColor(0xffcdc9cd);t.setEllipsize(TextUtils.TruncateAt.END);
         return t;
     }
     static String ext(String name){int dot=name.lastIndexOf('.');return dot<0?"":name.substring(dot+1).toLowerCase(Locale.ROOT);}
@@ -126,8 +125,8 @@ final class Explorer extends LinearLayout {
     static void access(Desk d){
         LinearLayout box=d.row(true);
         box.addView(d.label("SimpleFiles can browse its own workspace immediately. Choose a specific folder or allow Android shared-storage access.",15));
-        box.addView(d.button("Choose a folder…",()->{d.hideSheet();choose(d.h);}));
-        if(Build.VERSION.SDK_INT>=30) box.addView(d.button("Android shared storage…",()->{
+        box.addView(d.menuOption("Choose a folder…",android.R.drawable.ic_menu_add,()->{d.hideSheet();choose(d.h);}));
+        if(Build.VERSION.SDK_INT>=30) box.addView(d.menuOption("Android shared storage…",android.R.drawable.ic_menu_save,()->{
             d.hideSheet();d.open(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+d.h.getPackageName())));
         }));
         d.sheet("File access",box,"Close",null);
@@ -163,7 +162,7 @@ final class Explorer extends LinearLayout {
         toolbar.addView(navigation("⌂","Workspace",this::local),d.dp(36),-1);
         address=new HorizontalScrollView(d.c);
         address.setFillViewport(true);
-        address.setBackgroundColor(0xff282428);
+        address.setBackground(new Glass(Glass.WELL,d.dp(4)));
         crumb=d.row(false);address.addView(crumb,-2,-1);toolbar.addView(address,d.flex());
         toolbar.addView(navigation("↻","Refresh folder",this::load),d.dp(40),-1);
         toolbar.addView(navigation("⚙","Folder settings",this::viewSettings),d.dp(40),-1);
@@ -174,7 +173,7 @@ final class Explorer extends LinearLayout {
         search.setSingleLine();
         search.setTextSize(13);
         search.setPadding(d.dp(9),0,d.dp(6),0);
-        search.setBackgroundColor(0xff282428);
+        search.setBackground(new Glass(Glass.WELL,d.dp(4)));
         toolbar.addView(search,d.dp(146),-1);
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
@@ -184,7 +183,7 @@ final class Explorer extends LinearLayout {
         addView(toolbar,-1,d.dp(41));
 
         LinearLayout commands=d.row(false);
-        commands.setBackgroundColor(0xff332a2f);
+        commands.setBackground(new Glass(Glass.BAR,d.dp(4)));
         command(commands,"cut","Cut",()->clipboard(true));
         command(commands,"copy","Copy",()->clipboard(false));
         command(commands,"paste","Paste",this::paste);
@@ -204,11 +203,11 @@ final class Explorer extends LinearLayout {
         addView(ribbon,-1,d.dp(40));
         LinearLayout columns=d.row(false);
         places=d.row(true);places.setPadding(d.dp(7),d.dp(8),d.dp(7),d.dp(8));
-        places.setBackgroundColor(0xff292529);
+        places.setBackground(new Glass(Glass.WELL,d.dp(4)));
         placesScroll=d.scroll(places);
         columns.addView(placesScroll,d.dp(160),-1);
         LinearLayout right=d.row(true);columns.addView(right,d.flex());addView(columns,d.fill());
-        headers=d.row(false);headers.setBackgroundColor(0xff373034);
+        headers=d.row(false);headers.setBackground(new Glass(Glass.BAR,d.dp(4)));
         headers.addView(d.button("Name",()->sortBy(0)),d.flex());
         sizeHeader=d.button("Size",()->sortBy(1));dateHeader=d.button("Date modified",()->sortBy(2));
         typeHeader=d.button("Type",()->sortBy(3));
@@ -233,8 +232,7 @@ final class Explorer extends LinearLayout {
             public long getItemId(int position){return position;}
             public View getView(int i,View old,ViewGroup parent){
                 Entry entry=getItem(i);
-                TextView tile=d.decorate(d.label(displayName(entry),13),new FileIcon(entry.folder,ext(entry.name),
-                        h.theme.color(entry.folder?"folderColor":"fileColor")),true);
+                TextView tile=d.decorate(d.label(displayName(entry),13),new FileIcon(entry.folder,ext(entry.name),h),true);
                 tile.setLayoutParams(new AbsListView.LayoutParams(-1,d.dp(88)));
                 if(selectedItems.contains(entry))tile.setBackground(new Glass(Glass.SELECT,d.dp(5)));
                 tile.setOnContextClickListener(v->{selectForContext(i);return true;});
@@ -275,10 +273,14 @@ final class Explorer extends LinearLayout {
             if(entry!=null)placeOption(list,entry.name,()->reset(entry));
         }
         placeOption(list,"Add a location…",()->access(d));
+        list.addView(d.label("System",13));
+        placeOption(list,"Control Panel",d::settings);
+        placeOption(list,"Network",()->NetworkSettings.center(d.control()));
+        placeOption(list,"System",()->d.control().catalog.open("System"));
         d.sheet("Locations",list,"Close",null);
     }
     private void placeOption(LinearLayout parent,String label,Runnable open){
-        parent.addView(d.button(label,()->{d.hideSheet();open.run();}));
+        parent.addView(d.menuOption(label,android.R.drawable.ic_menu_directions,()->{d.hideSheet();open.run();}));
     }
     private void newTab(){
         if(tabs.size()>=20){d.toast("SimpleFiles is at its tab limit.");return;}
@@ -430,7 +432,7 @@ final class Explorer extends LinearLayout {
         String[] names={"Name","Size","Date modified","Type"};
         for(int i=0;i<names.length;i++){
             int option=i;
-            choices.addView(d.button(names[i]+(i==sort?(descending?"  ↓":"  ↑"):""),()->{
+            choices.addView(d.menuOption(names[i]+(i==sort?(descending?"  ↓":"  ↑"):""),android.R.drawable.ic_menu_sort_by_size,()->{
                 d.hideSheet();sortBy(option);
             }));
         }
@@ -438,19 +440,29 @@ final class Explorer extends LinearLayout {
     }
     private void viewSettings(){
         LinearLayout options=d.row(true);
-        options.addView(d.button("Enter folder path…",()->{d.hideSheet();enterPath();}));
-        options.addView(d.button("Choose folder or storage access…",()->{d.hideSheet();access(d);}));
-        options.addView(d.button(grid?"Switch to details":"Switch to icons",()->{d.hideSheet();toggleView();}));
-        options.addView(d.button("Sort…",()->{d.hideSheet();chooseSort();}));
-        options.addView(d.button("File Explorer Options",()->{d.hideSheet();d.settings();for(Desk.Pane pane:d.panes)
-            if(pane.body instanceof Control)((Control)pane.body).showPage(2);}));
+        options.addView(d.menuOption("Enter folder path…",android.R.drawable.ic_menu_edit,()->{d.hideSheet();enterPath();}));
+        options.addView(d.menuOption("Choose folder or storage access…",android.R.drawable.ic_menu_save,()->{d.hideSheet();access(d);}));
+        options.addView(d.menuOption(grid?"Switch to details":"Switch to icons",android.R.drawable.ic_menu_view,()->{d.hideSheet();toggleView();}));
+        options.addView(d.menuOption("Sort…",android.R.drawable.ic_menu_sort_by_size,()->{d.hideSheet();chooseSort();}));
+        options.addView(d.menuOption("Control Panel",android.R.drawable.ic_menu_preferences,()->{d.hideSheet();d.settings();}));
+        options.addView(d.menuOption("File Explorer Options",android.R.drawable.ic_menu_manage,()->{d.hideSheet();d.control().showPage(2);}));
         d.sheet("SimpleFiles settings",options,"Close",null);
     }
     private void enterPath(){
         Entry here=directories.get(directories.size()-1);
-        d.edit("Open folder path",here.file==null?"":here.file.getAbsolutePath(),value->{
+        d.edit("Open folder path or Control Panel location",here.file==null?"":here.file.getAbsolutePath(),value->{
+            String route=value.trim();
+            if(route.equalsIgnoreCase("Control Panel")){d.settings();return;}
+            if(route.regionMatches(true,0,"control:",0,8)
+                    ||route.regionMatches(true,0,"Control Panel\\",0,14)){
+                int separator=Math.max(route.lastIndexOf('\\'),route.indexOf(':'));
+                String location=route.substring(separator+1).trim();
+                Control panel=d.control();
+                if(!panel.catalog.open(location))panel.catalog.search(location);
+                return;
+            }
             try{
-                File folder=new File(value.trim()).getCanonicalFile();
+                File folder=new File(route).getCanonicalFile();
                 File workspace=new File(h.getFilesDir(),"SimpleFiles").getCanonicalFile(),storage=Environment.getExternalStorageDirectory().getCanonicalFile();
                 File root=within(folder,workspace)?workspace:within(folder,storage)?storage:null;
                 if(root==null||!folder.isDirectory())throw new IOException("Choose a folder in shared storage or Workspace.");
@@ -499,6 +511,10 @@ final class Explorer extends LinearLayout {
         reset(new Entry(DocumentsContract.buildDocumentUriUsingTree(uri,id),label,Document.MIME_TYPE_DIR,0,0));
     }
     void reset(Entry root){visit(Collections.singletonList(root));}
+    void backLocation(){
+        if(!back.isEmpty())navigate(back,forward);
+        else up();
+    }
     void up(){if(directories.size()>1)jump(directories.size()-2);}
     void jump(int index){
         if(index==directories.size()-1)return;
@@ -581,6 +597,10 @@ final class Explorer extends LinearLayout {
         place("Shared storage",this::shared);
         place("Selected folder",this::tree);
         places.addView(d.button("Add location…",()->access(d)));
+        places.addView(d.label("System",13));
+        place("Control Panel",d::settings);
+        place("Network",()->NetworkSettings.center(d.control()));
+        place("System",()->d.control().catalog.open("System"));
         for(int i=0;i<directories.size();i++){
             int j=i;crumb.addView(d.button((i==0?"":"›  ")+directories.get(i).name,()->jump(j)),-2,-1);
         }
@@ -601,7 +621,7 @@ final class Explorer extends LinearLayout {
         });
     }
     void place(String name,Runnable action){
-        places.addView(d.decorate(d.button(name,action),new FileIcon(true,"",h.theme.color("folderColor")),false),-1,d.dp(38));
+        places.addView(d.decorate(d.button(name,action),new FileIcon(true,"",h),false),-1,d.dp(38));
     }
     private void clipboard(boolean move){
         if(selectedItems.isEmpty()){d.toast("Select files or folders first.");return;}
@@ -614,26 +634,27 @@ final class Explorer extends LinearLayout {
         render();
     }
     Entry selected(){return selection>=0&&selection<entries.size()?entries.get(selection):null;}
-    void context(){
-        LinearLayout box=d.row(true);
-        box.addView(d.button("Open",()->{d.hideSheet();openSelected();}));
-        box.addView(d.button("Quick Look",()->{d.hideSheet();quickLook();}));
-        if(selected()!=null){
-            Entry item=selected();
-            box.addView(d.button("Add shortcut to desktop",()->{d.hideSheet();d.desktop.addShortcut(item);}));
-            if(item.mime.startsWith("image/"))box.addView(d.button("Edit in SimpleGallery",()->{
-                d.hideSheet();GalleryPane.edit(d,item);
-            }));
-            box.addView(d.button("Copy path",()->{
-                h.clipboard.copyText(item.file==null?item.uri.toString():item.file.getPath());
-                d.hideSheet();d.toast("Path copied.");
-            }));
-        }
-        box.addView(d.button("Cut",()->{d.hideSheet();clipboard(true);}));
-        box.addView(d.button("Copy",()->{d.hideSheet();clipboard(false);}));
-        box.addView(d.button("Properties",()->{d.hideSheet();properties();}));
-        box.addView(d.button("Delete…",()->{d.hideSheet();delete();}));
-        d.sheet(selected()==null?"SimpleFiles":selected().name,box,"Close",null);
+    private void context(){
+        Entry item=selected();
+        if(item==null)return;
+        ShellMenu actions=new ShellMenu(d,this,item.name);
+        actions.item(android.R.drawable.ic_menu_view,"Open",this::openSelected);
+        actions.item(android.R.drawable.ic_menu_search,"Quick Look",this::quickLook);
+        if(GalleryBrowser.isImage(item))
+            actions.item(android.R.drawable.ic_menu_gallery,"Edit in SimpleEditor",()->GalleryPane.edit(d,item));
+        actions.divider();
+        actions.item(android.R.drawable.ic_menu_add,"Add shortcut to desktop",()->d.desktop.addShortcut(item));
+        actions.item(android.R.drawable.ic_menu_share,"Copy path",()->{
+            h.clipboard.copyText(item.file==null?item.uri.toString():item.file.getPath());
+            d.toast("Path copied.");
+        });
+        actions.item(android.R.drawable.ic_menu_crop,"Cut",()->clipboard(true));
+        actions.item(android.R.drawable.ic_menu_save,"Copy",()->clipboard(false));
+        actions.divider();
+        actions.item(android.R.drawable.ic_menu_edit,"Rename…",this::rename);
+        actions.item(android.R.drawable.ic_menu_delete,"Delete…",this::delete);
+        actions.item(android.R.drawable.ic_menu_info_details,"Properties",this::properties);
+        actions.show();
     }
     void paste(){
         ShellClipboard.Files batch=h.clipboard.files;
@@ -750,7 +771,8 @@ final class Explorer extends LinearLayout {
             if(item.folder){
                 Explorer explorer=window(desk);
                 explorer.reset(item);
-            }else QuickLook.open(desk,item,false);
+            }else if(GalleryBrowser.isImage(item))GalleryBrowser.openImage(desk,item,Collections.singletonList(item));
+            else QuickLook.open(desk,item,false);
         }catch(Exception error){desk.info("Desktop shortcut",String.valueOf(error.getMessage()));}
     }
 
@@ -758,6 +780,7 @@ final class Explorer extends LinearLayout {
         Entry e=selected();if(e==null){d.toast("Select a file or folder first.");return;}
         if(e.folder){ArrayList<Entry> next=new ArrayList<>(directories);next.add(e);visit(next);}
         else if(e.mime.startsWith("audio/"))PlayerPane.openFile(d,e);
+        else if(GalleryBrowser.isImage(e))GalleryBrowser.openImage(d,e,entries);
         else QuickLook.open(d,e,false);
     }
 }

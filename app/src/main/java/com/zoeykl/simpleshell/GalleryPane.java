@@ -19,7 +19,7 @@ final class GalleryPane extends LinearLayout {
         try{
             desk.h.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                     .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),PICK_IMAGE);
-        }catch(Exception e){desk.info("SimpleGallery","Android did not provide an image picker. Open an image in SimpleFiles to edit it.");}
+        }catch(Exception e){desk.info("SimpleEditor","Android did not provide an image picker. Open an image in SimpleFiles to edit it.");}
     }
 
     static void picked(Desk desk,Uri uri){
@@ -36,10 +36,10 @@ final class GalleryPane extends LinearLayout {
             try{
                 Bitmap image=StillImages.read(desk.h.getContentResolver(),entry.file==null?entry.uri:Uri.fromFile(entry.file),2560);
                 desk.h.runOnUiThread(()->{
-                    if(desk.isAttachedToWindow())desk.pane("SimpleGallery — "+entry.name,new GalleryPane(desk,entry,image),802,548,-1);
+                    if(desk.isAttachedToWindow())desk.pane("SimpleEditor — "+entry.name,new GalleryPane(desk,entry,image),802,548,-1);
                     else image.recycle();
                 });
-            }catch(Exception ex){desk.h.runOnUiThread(()->desk.info("SimpleGallery",ex.getMessage()));}
+            }catch(Exception ex){desk.h.runOnUiThread(()->desk.info("SimpleEditor",ex.getMessage()));}
         });
     }
 
@@ -50,15 +50,19 @@ final class GalleryPane extends LinearLayout {
         board.setBrush(desk.dp(7));
         LinearLayout commands=desk.row(false);
         commands.setBackground(new Glass(Glass.BAR,desk.dp(4)));
-        tool=desk.button("Pencil ⌄",this::tools);commands.addView(tool,desk.dp(116),-1);
-        commands.addView(desk.button("Color",this::colors));
-        commands.addView(desk.button("Brush",this::brush));
-        commands.addView(desk.button("Apply crop",()->change(()->{if(board.isCropping())board.applyCrop();})));
-        commands.addView(desk.button("Rotate",()->change(board::rotate)));
-        commands.addView(desk.button("Undo",()->change(board::undo)));
-        commands.addView(desk.button("Save copy…",this::save));
-        HorizontalScrollView ribbon=new HorizontalScrollView(desk.c);ribbon.addView(commands,-2,-1);
-        addView(ribbon,-1,desk.dp(42));
+        tool=ControlChrome.button(desk,"Pencil ⌄",this::tools);
+        commands.addView(tool,desk.dp(104),-1);
+        commands.addView(ControlChrome.button(desk,"Color",this::colors),desk.dp(61),-1);
+        commands.addView(ControlChrome.button(desk,"Brush",this::brush),desk.dp(62),-1);
+        commands.addView(ControlChrome.button(desk,"Apply crop",()->change(()->{if(board.isCropping())board.applyCrop();})),desk.dp(99),-1);
+        commands.addView(ControlChrome.button(desk,"Rotate",()->change(board::rotate)),desk.dp(66),-1);
+        commands.addView(ControlChrome.button(desk,"Undo",()->change(board::undo)),desk.dp(60),-1);
+        HorizontalScrollView ribbon=new HorizontalScrollView(desk.c);
+        ribbon.addView(commands,-2,-1);
+        LinearLayout header=desk.row(false);
+        header.addView(ribbon,desk.flex());
+        header.addView(ControlChrome.button(desk,"Save copy…",this::save),desk.dp(106),-1);
+        addView(header,-1,desk.dp(48));
         addView(board,desk.fill());
         board.onTap((kind,x,y)->{
             if(kind==PaintBoard.Tool.TEXT)desk.edit("Add text","",text->change(()->board.addText(x,y,text,desk.dp(18))));
@@ -86,7 +90,7 @@ final class GalleryPane extends LinearLayout {
     private void tools(){
         LinearLayout options=desk.row(true);
         for(PaintBoard.Tool selection:PaintBoard.Tool.values())
-            options.addView(desk.button(selection.name().toLowerCase(java.util.Locale.ROOT),()->{desk.hideSheet();choose(selection);}));
+            options.addView(desk.menuOption(selection.name().toLowerCase(java.util.Locale.ROOT),android.R.drawable.ic_menu_edit,()->{desk.hideSheet();choose(selection);}));
         desk.sheet("Image tools",options,"Close",null);
     }
 
@@ -96,9 +100,11 @@ final class GalleryPane extends LinearLayout {
         int[] values={Color.WHITE,Color.BLACK,0xfff05069,0xffffc052,0xff70d3a1,0xff69aef4};
         for(int i=0;i<names.length;i++){
             int color=values[i];
-            options.addView(desk.button(names[i],()->{board.setInk(color);desk.hideSheet();}));
+            TextView swatch=desk.menuOption(names[i],android.R.drawable.ic_menu_edit,()->{board.setInk(color);desk.hideSheet();});
+            swatch.setBackground(new Glass(Glass.ROW,desk.dp(6),Appearance.blend(color,Color.BLACK,.58f)));
+            options.addView(swatch);
         }
-        options.addView(desk.button("Custom color…",()->{
+        options.addView(desk.menuOption("Custom color…",android.R.drawable.ic_menu_edit,()->{
             desk.hideSheet();desk.edit("Hex color","#FFFFFF",text->{
                 if(text.matches("#[0-9A-Fa-f]{6}"))board.setInk(Color.parseColor(text));
                 else desk.toast("Enter a color such as #FFFFFF.");
@@ -109,7 +115,7 @@ final class GalleryPane extends LinearLayout {
 
     private void brush(){
         LinearLayout options=desk.row(true);
-        for(int width:new int[]{2,5,9,16,28,48})options.addView(desk.button(width+" dp",()->{
+        for(int width:new int[]{2,5,9,16,28,48})options.addView(desk.menuOption(width+" dp",android.R.drawable.ic_menu_sort_by_size,()->{
             board.setBrush(desk.dp(width));desk.hideSheet();
         }));
         desk.sheet("Brush size",options,"Close",null);
@@ -164,7 +170,7 @@ final class GalleryPane extends LinearLayout {
     }
 
     boolean closeAllowed(Runnable close){
-        if(working){desk.toast("SimpleGallery is still working.");return false;}
+        if(working){desk.toast("SimpleEditor is still working.");return false;}
         if(canClose||saved||!board.edited())return true;
         desk.ask("Close image editor?","Unsaved image changes will be lost.","Discard changes",()->{canClose=true;close.run();});
         return false;

@@ -26,10 +26,15 @@ final class GalleryBrowser extends LinearLayout {
         @Override protected int sizeOf(String key,Bitmap bitmap){return bitmap.getAllocationByteCount();}
     };
     private final FrameLayout content;
-    private final LinearLayout toolbar;
+    private final LinearLayout toolbar,footer;
     private final TextView albums,back,title,filter;
     private final EditText search;
     private final ArrayList<GalleryLibrary.Media> visible=new ArrayList<>();
+    private List<GalleryLibrary.Media> viewing=Collections.emptyList();
+    private Desk.Pane pane;
+    private boolean enteredFromFiles,expandedForViewer;
+    private int previousZone;
+    private Rect previousBounds;
     private final ArrayList<GalleryLibrary.Folder> trail=new ArrayList<>();
     private final TextView message;
     private final GridView grid;
@@ -44,13 +49,44 @@ final class GalleryBrowser extends LinearLayout {
         for(Desk.Pane pane:desk.panes)if(pane.body instanceof GalleryBrowser)return (GalleryBrowser)pane.body;
         return null;
     }
-    static void open(Desk desk){
-        for(Desk.Pane pane:desk.panes){
-            if(pane.body instanceof GalleryBrowser){
-                desk.dismissMenu();pane.focusPane();return;
-            }
+    static void open(Desk desk){window(desk);}
+
+    private static GalleryBrowser window(Desk desk){
+        GalleryBrowser existing=find(desk);
+        if(existing!=null){
+            desk.dismissMenu();
+            existing.pane.focusPane();
+            return existing;
         }
-        desk.pane("SimpleGallery",new GalleryBrowser(desk),866,540,-1);
+        GalleryBrowser browser=new GalleryBrowser(desk);
+        browser.pane=desk.pane("SimpleGallery",browser,866,540,-1);
+        return browser;
+    }
+
+    static boolean isImage(Explorer.Entry entry){
+        return !entry.folder&&GalleryLibrary.Media.isImage(entry.name,entry.mime);
+    }
+
+    static void openImage(Desk desk,Explorer.Entry image,List<Explorer.Entry> siblings){
+        GalleryBrowser browser=window(desk);
+        List<GalleryLibrary.Media> photos=new ArrayList<>();
+        Uri selected=image.file==null?image.uri:Uri.fromFile(image.file);
+        int index=-1;
+        for(Explorer.Entry entry:siblings){
+            if(!isImage(entry))continue;
+            GalleryLibrary.Media photo=photo(entry);
+            if(index<0&&selected.equals(photo.uri))index=photos.size();
+            photos.add(photo);
+        }
+        if(index<0){index=photos.size();photos.add(photo(image));}
+        browser.enteredFromFiles=true;
+        browser.viewing=photos;
+        browser.view(index);
+    }
+
+    private static GalleryLibrary.Media photo(Explorer.Entry entry){
+        Uri uri=entry.file==null?entry.uri:Uri.fromFile(entry.file);
+        return new GalleryLibrary.Media(uri,entry.name,entry.mime,false,entry.time/1000,false);
     }
 
     static void granted(Desk desk,Intent result){
@@ -105,16 +141,16 @@ final class GalleryBrowser extends LinearLayout {
         grid.setVerticalSpacing(desk.dp(6));grid.setHorizontalSpacing(desk.dp(6));
         grid.setPadding(desk.dp(6),desk.dp(6),desk.dp(6),desk.dp(6));
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener((parent,child,index,id)->view(index));
+        grid.setOnItemClickListener((parent,child,index,id)->openThumbnail(index));
         grid.setOnItemLongClickListener((parent,child,index,id)->{
-            GalleryLibrary.Media item=visible.get(index);mediaActions(item);return true;
+            GalleryLibrary.Media item=visible.get(index);mediaActions(item,child);return true;
         });
         message=desk.label("Reading your media library…",14);
         message.setGravity(Gravity.CENTER);
         content.addView(grid,new FrameLayout.LayoutParams(-1,-1));
         content.addView(message,new FrameLayout.LayoutParams(-1,-1));
 
-        LinearLayout footer=desk.row(false);
+        footer=desk.row(false);
         footer.addView(desk.button("Add folder…",this::pick),desk.flex());
         footer.addView(desk.button("Photo access…",this::permissions),desk.flex());
         footer.addView(desk.button("Refresh",this::reload),desk.flex());
@@ -141,6 +177,8 @@ final class GalleryBrowser extends LinearLayout {
         Tile(){
             super(desk.c);setOrientation(VERTICAL);
             setLayoutParams(new AbsListView.LayoutParams(-1,desk.dp(126)));
+            setFocusable(false);
+            setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
             setPadding(desk.dp(4),desk.dp(4),desk.dp(4),0);
             setBackground(new Glass(Glass.WELL,desk.dp(5)));
             image=new ImageView(desk.c);image.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -149,6 +187,12 @@ final class GalleryBrowser extends LinearLayout {
             addView(label,-1,desk.dp(27));
         }
         void bind(GalleryLibrary.Media item){
+            setOnClickListener(v->{
+                int index=visible.indexOf(item);
+                if(index>=0)openThumbnail(index);
+            });
+            setOnLongClickListener(v->{mediaActions(item,v);return true;});
+            setOnContextClickListener(v->{mediaActions(item,v);return true;});
             key=item.uri.toString();
             String request=key;
             label.setText((item.video?"▶  ":"")+item.name);
@@ -230,20 +274,21 @@ final class GalleryBrowser extends LinearLayout {
 
     private void folders(){
         LinearLayout list=desk.row(true);
-        list.addView(desk.button("All media",()->{desk.hideSheet();scope(Collections.emptyList());}));
+        list.addView(desk.menuOption("All media",android.R.drawable.ic_menu_gallery,()->{desk.hideSheet();scope(Collections.emptyList());}));
         if(feed!=null)for(GalleryLibrary.Section folder:feed.sections){
             String name="workspace".equals(folder.key)?"Workspace":folder.path();
-            list.addView(desk.button(name+"   ·   "+folder.media.size(),()->{
+            list.addView(desk.menuOption(name+"   ·   "+folder.media.size(),android.R.drawable.ic_menu_agenda,()->{
                 desk.hideSheet();
                 if("workspace".equals(folder.key)){groupName="Workspace";rebuild();}
                 else scope(folder.trail);
             }));
         }
-        list.addView(desk.button("Add a folder…",()->{desk.hideSheet();pick();}));
+        list.addView(desk.menuOption("Add a folder…",android.R.drawable.ic_menu_add,()->{desk.hideSheet();pick();}));
         desk.sheet("Gallery folders",list,"Close",null);
     }
 
     private void scope(List<GalleryLibrary.Folder> path){
+        if(showViewer)showGrid();
         groupName="";trail.clear();trail.addAll(path);search.setText("");reload();
     }
 
@@ -252,9 +297,9 @@ final class GalleryBrowser extends LinearLayout {
         String[] names={"All media","Images","Videos"};
         for(int i=0;i<names.length;i++){
             int index=i;
-            list.addView(desk.button(names[i],()->{desk.hideSheet();kind=index;filter.setText(names[index]);reload();}));
+            list.addView(desk.menuOption(names[i]+(i==kind?"  ✓":""),android.R.drawable.ic_menu_view,()->{desk.hideSheet();kind=index;filter.setText(names[index]);reload();}));
         }
-        list.addView(desk.button(newest?"Sort by name":"Sort by newest",()->{desk.hideSheet();newest=!newest;rebuild();}));
+        list.addView(desk.menuOption(newest?"Sort by name":"Sort by newest",android.R.drawable.ic_menu_sort_by_size,()->{desk.hideSheet();newest=!newest;rebuild();}));
         desk.sheet("View options",list,"Close",null);
     }
 
@@ -273,39 +318,91 @@ final class GalleryBrowser extends LinearLayout {
     }
 
     boolean back(){
-        if(showViewer){showGrid();return true;}
+        if(showViewer){
+            boolean returnToFiles=enteredFromFiles;
+            showGrid();
+            if(returnToFiles){
+                // Return focus to the window that opened the photo, leaving the gallery available.
+                pane.minimize();
+            }
+            return true;
+        }
         if(!groupName.isEmpty()||!trail.isEmpty()){scope(Collections.emptyList());return true;}
         return false;
     }
 
     private void showGrid(){
-        viewerGeneration++;showViewer=false;
+        viewerGeneration++;showViewer=false;enteredFromFiles=false;
+        viewing=Collections.emptyList();
+        if(expandedForViewer){
+            if(pane.snapZone==SnapGuide.TOP){
+                pane.snapZone=previousZone;
+                if(previousZone==SnapGuide.NONE)
+                    pane.place(previousBounds.left,previousBounds.top,previousBounds.width(),previousBounds.height());
+                else pane.fit();
+            }
+            expandedForViewer=false;
+        }
         stopVideo();
         content.removeAllViews();
         content.addView(grid,new FrameLayout.LayoutParams(-1,-1));
         content.addView(message,new FrameLayout.LayoutParams(-1,-1));
         search.setVisibility(VISIBLE);albums.setVisibility(VISIBLE);filter.setVisibility(VISIBLE);
+        footer.setVisibility(VISIBLE);
         rebuild();
     }
 
+    private void openThumbnail(int index){
+        enteredFromFiles=false;
+        viewing=new ArrayList<>(visible);
+        view(index);
+    }
+
+    private void expandForViewer(){
+        if(expandedForViewer||pane.snapZone==SnapGuide.TOP)return;
+        previousZone=pane.snapZone;
+        previousBounds=new Rect(pane.x,pane.y,pane.x+pane.w,pane.y+pane.ySize);
+        expandedForViewer=true;
+        pane.snap(SnapGuide.TOP);
+    }
+
     private void view(int index){
-        if(index<0||index>=visible.size())return;
+        if(index<0||index>=viewing.size())return;
         stopVideo();
         int request=++viewerGeneration;
         selection=index;showViewer=true;
-        GalleryLibrary.Media item=visible.get(index);
+        GalleryLibrary.Media item=viewing.get(index);
+        if(!item.video)expandForViewer();
         title.setText(item.name);back.setEnabled(true);
+        footer.setVisibility(GONE);
         search.setVisibility(GONE);albums.setVisibility(GONE);filter.setVisibility(GONE);
         content.removeAllViews();
         LinearLayout viewer=desk.row(true);
         FrameLayout surface=new FrameLayout(desk.c);viewer.addView(surface,desk.fill());
         LinearLayout command=desk.row(false);
-        command.addView(desk.center("‹",()->step(-1)),desk.dp(42),-1);
-        command.addView(desk.label((index+1)+" / "+visible.size(),13),desk.flex());
-        if(!item.video)command.addView(desk.button("Edit",()->GalleryPane.edit(desk,entry(item))),desk.dp(63),-1);
-        command.addView(desk.button("Options…",()->mediaActions(item)),desk.dp(85),-1);
-        command.addView(desk.center("›",()->step(1)),desk.dp(42),-1);
-        viewer.addView(command,-1,desk.dp(43));
+        command.setBackground(new Glass(Glass.BAR,desk.dp(5)));
+        TextView previous=ControlChrome.button(desk,"‹",()->step(-1));
+        previous.setContentDescription("Previous image or video");
+        previous.setEnabled(index>0);
+        command.addView(previous,desk.dp(48),-1);
+        TextView count=desk.label((index+1)+" / "+viewing.size(),12);
+        count.setSingleLine();
+        command.addView(count,desk.flex());
+        if(!item.video){
+            TextView edit=ControlChrome.button(desk,"Edit",()->GalleryPane.edit(desk,entry(item)));
+            edit.setContentDescription("Edit in SimpleEditor");
+            edit.setTooltipText("Edit in SimpleEditor");
+            command.addView(edit,desk.dp(57),-1);
+        }
+        TextView options=ControlChrome.button(desk,"⋯",()->{});
+        options.setContentDescription("Photo and video options");
+        options.setOnClickListener(v->mediaActions(item,v));
+        command.addView(options,desk.dp(48),-1);
+        TextView next=ControlChrome.button(desk,"›",()->step(1));
+        next.setContentDescription("Next image or video");
+        next.setEnabled(index+1<viewing.size());
+        command.addView(next,desk.dp(48),-1);
+        viewer.addView(command,-1,desk.dp(48));
         content.addView(viewer,new FrameLayout.LayoutParams(-1,-1));
         if(item.video){
             video=new GalleryVideo(desk,item.uri);
@@ -338,26 +435,28 @@ final class GalleryBrowser extends LinearLayout {
                 :new Explorer.Entry(item.uri,item.name,item.mime==null?Explorer.type(item.name):item.mime,0,item.date*1000L);
     }
 
-    private void mediaActions(GalleryLibrary.Media item){
-        LinearLayout list=desk.row(true);
-        if(!item.video)list.addView(desk.button("Edit image",()->{desk.hideSheet();GalleryPane.edit(desk,entry(item));}));
-        list.addView(desk.button("Details",()->{
-            desk.hideSheet();
+    private void mediaActions(GalleryLibrary.Media item,View anchor){
+        ShellMenu actions=new ShellMenu(desk,anchor,item.name);
+        if(!showViewer)actions.item(android.R.drawable.ic_menu_view,"Open",()->{
+            int index=visible.indexOf(item);
+            if(index>=0)openThumbnail(index);
+        });
+        if(!item.video)actions.item(android.R.drawable.ic_menu_edit,"Edit in SimpleEditor",()->GalleryPane.edit(desk,entry(item)));
+        actions.item(android.R.drawable.ic_menu_info_details,"Details",()->{
             String folder=groupName.isEmpty()?GalleryLibrary.displayPath(trail):groupName;
             thumbnails.execute(()->{
                 String details=MediaActions.details(desk.h,item,folder);
                 desk.h.runOnUiThread(()->{if(!closed)desk.info(item.name,details);});
             });
-        }));
-        list.addView(desk.button("Share…",()->{
-            desk.hideSheet();
+        });
+        actions.item(android.R.drawable.ic_menu_share,"Share…",()->{
             Uri uri="file".equals(item.uri.getScheme())?ShareFile.uri(desk.h,new File(item.uri.getPath())):item.uri;
             Intent send=new Intent(Intent.ACTION_SEND).setType(item.mime==null?"*/*":item.mime)
                     .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             send.setClipData(android.content.ClipData.newRawUri(item.name,uri));
             desk.open(Intent.createChooser(send,"Share media"));
-        }));
-        desk.sheet(item.name,list,"Close",null);
+        });
+        actions.show();
     }
 
     @Override protected void onDetachedFromWindow(){

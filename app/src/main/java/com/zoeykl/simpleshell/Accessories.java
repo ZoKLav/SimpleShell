@@ -21,7 +21,12 @@ final class Accessories {
                 case "":return;
                 case "explorer":case "simplefiles":desk.files();return;
                 case "control":case "control panel":desk.settings();return;
+                case "ncpa.cpl":NetworkSettings.connections(desk.control());return;
+                case "desk.cpl":desk.control().showPage(0);return;
+                case "sysdm.cpl":desk.control().catalog.open("System");return;
+                case "mmsys.cpl":desk.control().catalog.open("Sound");return;
                 case "calc":case "calculator":calculator(desk);return;
+                case "simpleeditor":GalleryPane.pick(desk);return;
                 case "notepad":Notepad.open(desk);return;
                 case "taskmgr":case "task manager":TaskWindow.open(desk);return;
                 case "browser":BrowserPane.open(desk);return;
@@ -54,7 +59,24 @@ final class Accessories {
                 +"\nInternal storage "+gib(data.getTotalBytes())+" total  ·  "+gib(data.getAvailableBytes())+" free"
                 +"\nProcessor "+String.join(", ",Build.SUPPORTED_ABIS)+displays;
         TextView text=desk.label(report,16);text.setTextIsSelectable(true);
-        desk.pane("System Information",desk.scroll(text),650,400,-1);
+        LinearLayout page=desk.row(true);
+        TextView refresh=ControlChrome.button(desk,"Refresh hardware",()->readHardware(desk,text,report));
+        page.addView(refresh,-1,desk.dp(48));
+        page.addView(desk.scroll(text),desk.fill());
+        desk.pane("System Information",page,650,440,-1);
+        readHardware(desk,text,report);
+    }
+
+    private static void readHardware(Desk desk,TextView text,String report){
+        if(desk.h.worker.isShutdown())return;
+        text.setText(report+"\n\nReading hardware…");
+        desk.h.worker.execute(()->{
+            String details;
+            try{details=HardwareReport.read(desk.h);}
+            catch(RuntimeException error){details="Some hardware details are unavailable.";}
+            String result=details;
+            desk.h.runOnUiThread(()->{if(text.isAttachedToWindow())text.setText(report+"\n\n"+result);});
+        });
     }
 
     private static String gib(long bytes){return String.format(Locale.ROOT,"%.1f GiB",bytes/1073741824d);}

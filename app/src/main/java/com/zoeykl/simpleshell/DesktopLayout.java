@@ -105,8 +105,8 @@ final class DesktopLayout extends FrameLayout {
         label.setTextColor(Color.WHITE);label.setPadding(desk.dp(2),0,desk.dp(2),0);
         tile.addView(label,-1,-2);
         tile.setOnClickListener(v->open(item));
-        tile.setOnLongClickListener(v->{itemMenu(item);return true;});
-        tile.setOnContextClickListener(v->{itemMenu(item);return true;});
+        tile.setOnLongClickListener(v->{itemMenu(item,v);return true;});
+        tile.setOnContextClickListener(v->{itemMenu(item,v);return true;});
         tile.setOnTouchListener(new OnTouchListener(){
             float x,y;
             public boolean onTouch(View view,MotionEvent event){
@@ -135,7 +135,7 @@ final class DesktopLayout extends FrameLayout {
         if("url".equals(item.kind))return desk.h.getDrawable(android.R.drawable.ic_menu_compass);
         if("builtin".equals(item.kind)&&"control".equals(item.target))return desk.h.getDrawable(android.R.drawable.ic_menu_preferences);
         boolean directory="group".equals(item.kind)||"folder".equals(item.kind)||"builtin".equals(item.kind);
-        return new FileIcon(directory,Explorer.ext(item.title),desk.h.theme.color(directory?"folderColor":"fileColor"));
+        return new FileIcon(directory,Explorer.ext(item.title),desk.h);
     }
 
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
@@ -223,40 +223,37 @@ final class DesktopLayout extends FrameLayout {
         for(Item item:saved.values()){
             if(!group.id.equals(item.parent))continue;
             LinearLayout row=desk.row(false);
-            row.addView(desk.decorate(desk.button(item.title,()->{desk.hideSheet();open(item);}),icon(item),false),desk.flex());
-            TextView back=desk.center("↑",()->{
+            row.addView(desk.decorate(desk.menuOption(item.title,()->{desk.hideSheet();open(item);}),icon(item),false),desk.flex());
+            TextView back=ControlChrome.button(desk,"↑",()->{
                 item.parent="";item.col=-1;item.row=-1;save();folder(group);
             });
             back.setContentDescription("Move "+item.title+" to desktop");
-            row.addView(back,desk.dp(46),-1);
-            list.addView(row,-1,desk.dp(43));
+            row.addView(back,desk.dp(48),-1);
+            list.addView(row,-1,desk.dp(54));
         }
         if(list.getChildCount()==0)list.addView(desk.label("Drag shortcuts onto this folder to group them.",14));
         desk.sheet(group.title,list,"Close",null);
     }
 
     void backgroundMenu(){
-        LinearLayout body=desk.row(true);
-        body.addView(desk.button("New desktop folder…",()->{
-            desk.hideSheet();desk.edit("Desktop folder","New folder",name->create("group",name,""));
+        ShellMenu actions=new ShellMenu(desk,this,"Desktop");
+        actions.item(android.R.drawable.ic_menu_add,"New desktop folder…",
+                ()->desk.edit("Desktop folder","New folder",name->create("group",name,"")));
+        actions.item(android.R.drawable.ic_menu_compass,"New web shortcut…",()->desk.edit("Web address","https://",address->{
+            Uri uri=Uri.parse(address.trim());
+            if(!("https".equals(uri.getScheme())||"http".equals(uri.getScheme()))||uri.getHost()==null||uri.getUserInfo()!=null){
+                desk.info("Web shortcut","Enter an HTTP or HTTPS address.");return;
+            }
+            desk.edit("Shortcut name",uri.getHost(),name->create("url",name,uri.toString()));
         }));
-        body.addView(desk.button("New web shortcut…",()->{
-            desk.hideSheet();desk.edit("Web address","https://",address->{
-                Uri uri=Uri.parse(address.trim());
-                if(!("https".equals(uri.getScheme())||"http".equals(uri.getScheme()))||uri.getHost()==null||uri.getUserInfo()!=null){
-                    desk.info("Web shortcut","Enter an HTTP or HTTPS address.");return;
-                }
-                desk.edit("Shortcut name",uri.getHost(),name->create("url",name,uri.toString()));
-            });
-        }));
-        body.addView(desk.button("Paste file shortcuts",()->{desk.hideSheet();paste();}));
-        body.addView(desk.button("Clipboard",()->desk.h.clipboard.show(desk)));
-        body.addView(desk.button("All desktop shortcuts",this::allShortcuts));
-        body.addView(desk.button("Personalization",()->{
-            desk.hideSheet();desk.settings();
-            for(Desk.Pane pane:desk.panes)if(pane.body instanceof Control)((Control)pane.body).showPage(6);
-        }));
-        desk.sheet("Desktop",body,"Close",null);
+        actions.item(android.R.drawable.ic_menu_save,"Paste file shortcuts",this::paste);
+        actions.item(android.R.drawable.ic_menu_edit,"Clipboard",()->desk.h.clipboard.show(desk));
+        actions.item(android.R.drawable.ic_menu_agenda,"All desktop shortcuts",this::allShortcuts);
+        actions.divider();
+        actions.item(android.R.drawable.ic_menu_preferences,"Control Panel",desk::settings);
+        actions.item(android.R.drawable.ic_menu_view,"Display settings",()->desk.control().showPage(0));
+        actions.item(android.R.drawable.ic_menu_gallery,"Personalization",()->desk.control().showPage(6));
+        actions.show();
     }
 
     private void allShortcuts(){
@@ -264,7 +261,7 @@ final class DesktopLayout extends FrameLayout {
         LinearLayout rows=desk.row(true);
         for(String id:shown.keySet()){
             Item item=resolved(id);
-            if(item!=null)rows.addView(desk.decorate(desk.button(item.title,()->{desk.hideSheet();open(item);}),icon(item),false));
+            if(item!=null)rows.addView(desk.decorate(desk.menuOption(item.title,()->{desk.hideSheet();open(item);}),icon(item),false));
         }
         if(rows.getChildCount()==0)rows.addView(desk.label("There are no desktop shortcuts.",14));
         desk.sheet("Desktop shortcuts",rows,"Close",null);
@@ -277,24 +274,23 @@ final class DesktopLayout extends FrameLayout {
         saved.put(item.id,item);save();
     }
 
-    private void itemMenu(Item item){
-        LinearLayout body=desk.row(true);
-        body.addView(desk.button("Open",()->{desk.hideSheet();open(item);}));
-        body.addView(desk.button("Rename shortcut…",()->{
-            desk.hideSheet();desk.edit("Rename shortcut",item.title,name->{
-                if(name.trim().isEmpty())return;
-                reloadModel();Item current=resolved(item.id);
-                if(current!=null){current.title=name.trim();saved.put(item.id,current);save();}
-            });
+    private void itemMenu(Item item,View anchor){
+        ShellMenu actions=new ShellMenu(desk,anchor,item.title);
+        actions.item(android.R.drawable.ic_menu_view,"Open",()->open(item));
+        actions.divider();
+        actions.item(android.R.drawable.ic_menu_edit,"Rename shortcut…",()->desk.edit("Rename shortcut",item.title,name->{
+            if(name.trim().isEmpty())return;
+            reloadModel();Item current=resolved(item.id);
+            if(current!=null){current.title=name.trim();saved.put(item.id,current);save();}
         }));
-        if(!"builtin".equals(item.kind))body.addView(desk.button("Remove from desktop",()->{
-            desk.hideSheet();reloadModel();saved.remove(item.id);
+        if(!"builtin".equals(item.kind))actions.item(android.R.drawable.ic_menu_delete,"Remove from desktop",()->{
+            reloadModel();saved.remove(item.id);
             if("app".equals(item.kind))desk.h.toggle("desktop",item.target,false);
             if("group".equals(item.kind))for(Item member:saved.values())if(item.id.equals(member.parent)){
                 member.parent="";member.col=-1;member.row=-1;
             }
             save();
-        }));
-        desk.sheet(item.title,body,"Close",null);
+        });
+        actions.show();
     }
 }

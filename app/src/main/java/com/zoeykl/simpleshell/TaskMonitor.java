@@ -34,8 +34,8 @@ final class TaskMonitor {
 
     static final class Snapshot {
         final ArrayList<ProcessRow> processes = new ArrayList<>();
-        long memory, available, storage, free, rx, tx, idle, ticks;
-        boolean cpuAvailable;
+        final PerformanceStats performance=new PerformanceStats();
+        long time,memory,available,storage,free,rx,tx;
         String error;
     }
 
@@ -68,6 +68,8 @@ final class TaskMonitor {
                 sampled=sample(allowRoot);
             } catch(RuntimeException e) {
                 sampled=new Snapshot();
+                sampled.performance.addMissingLinks();
+                sampled.time=android.os.SystemClock.elapsedRealtime();
                 sampled.error="Could not sample Android device stats.";
             }
             Snapshot next=sampled;
@@ -97,42 +99,40 @@ final class TaskMonitor {
         } catch (RuntimeException ignored) {}
         result.rx = TrafficStats.getTotalRxBytes();
         result.tx = TrafficStats.getTotalTxBytes();
-        if (!allowRoot) return result;
+        result.performance.readDevice(home);
+        if (!allowRoot) {
+            result.performance.addMissingLinks();
+            result.time=android.os.SystemClock.elapsedRealtime();
+            return result;
+        }
 
         try {
             Map<String, ApplicationInfo> packages = new HashMap<>();
             for (ApplicationInfo info : home.getPackageManager().getInstalledApplications(0))
                 packages.put(info.packageName, info);
-            List<String> rows = readRoot("head -n 1 /proc/stat; exec ps -A -o PID,UID,RSS,S,TIME,PCPU,NAME");
+            List<String> rows = readRoot("cat /proc/stat /proc/net/dev; "
+                    +"printf 'POSSIBLE %s\\n' \"$(cat /sys/devices/system/cpu/possible 2>/dev/null)\"; "
+                    +"for item in /sys/class/net/*; do "
+                    +"state=$(cat \"$item/operstate\" 2>/dev/null); "
+                    +"printf 'STATE %s %s\\n' \"${item##*/}\" \"$state\"; "
+                    +"carrier=$(cat \"$item/carrier\" 2>/dev/null) || continue; "
+                    +"printf 'CARRIER %s %s\\n' \"${item##*/}\" \"$carrier\"; done; "
+                    +"ps -A -o PID,UID,RSS,S,TIME,PCPU,NAME; true");
             for (String line : rows) {
-                String[] fields = line.trim().split("\\s+", 7);
-                if (line.startsWith("cpu ")) {
-                    readTicks(result, line);
-                } else if (fields.length == 7 && fields[0].matches("[0-9]+")) {
-                    try {
-                        result.processes.add(new ProcessRow(fields, packages));
-                    } catch (NumberFormatException ignored) {
-                        // An exiting process can leave fields blank.
-                    }
+                if (result.performance.readLine(line))continue;
+                String[] fields=line.trim().split("\\s+",7);
+                if (fields.length==7&&fields[0].matches("[0-9]+")){
+                    try{result.processes.add(new ProcessRow(fields,packages));}
+                    catch(NumberFormatException ignored){}
                 }
             }
             if (result.processes.isEmpty()) result.error = "Android returned no readable processes.";
         } catch (Exception e) {
             result.error = "Process list unavailable. " + e.getMessage();
         }
+        result.performance.addMissingLinks();
+        result.time=android.os.SystemClock.elapsedRealtime();
         return result;
-    }
-
-    private static void readTicks(Snapshot sample, String cpu) {
-        String[] fields = cpu.trim().split("\\s+");
-        if (fields.length < 6) return;
-        try {
-            long total = 0;
-            for (int i = 1; i < Math.min(fields.length, 9); i++) total += Long.parseLong(fields[i]);
-            sample.idle = Long.parseLong(fields[4]) + Long.parseLong(fields[5]);
-            sample.ticks = total;
-            sample.cpuAvailable = total > 0;
-        } catch (NumberFormatException ignored) {}
     }
 
     private static List<String> readRoot(String request) throws Exception {

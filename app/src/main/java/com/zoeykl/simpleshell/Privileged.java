@@ -18,6 +18,9 @@ final class Privileged {
             return result.toString().trim();
         } finally { p.destroy(); }
     }
+    static void batterySaver(boolean enabled)throws Exception{
+        command("cmd power set-mode "+(enabled?1:0));
+    }
     private static String safe(String component) throws IOException {
         if(component==null || !component.matches("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+"))
             throw new IOException("No valid component. Use Android Home settings.");

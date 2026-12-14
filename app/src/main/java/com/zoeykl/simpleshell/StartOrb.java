@@ -120,9 +120,9 @@ final class StartOrb extends FrameLayout {
 
     static void choose(Desk desk){
         LinearLayout options=desk.row(true);
-        options.addView(desk.button("Choose transparent PNG…",()->pick(desk,PICK_PNG,"image/png")));
-        options.addView(desk.button("Choose animated WebM…",()->pick(desk,PICK_WEBM,"video/webm")));
-        options.addView(desk.button("Restore default orb",()->{
+        options.addView(desk.menuOption("Choose transparent PNG…",android.R.drawable.ic_menu_gallery,()->pick(desk,PICK_PNG,"image/png")));
+        options.addView(desk.menuOption("Choose animated WebM…",android.R.drawable.ic_media_play,()->pick(desk,PICK_WEBM,"video/webm")));
+        options.addView(desk.menuOption("Restore default orb",android.R.drawable.ic_menu_revert,()->{
             desk.hideSheet();
             Home home=desk.h;
             home.orbRequest++;

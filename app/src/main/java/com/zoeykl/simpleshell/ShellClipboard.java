@@ -50,20 +50,20 @@ final class ShellClipboard {
             body.addView(desk.label(files.items.size()+(files.move?" item(s) ready to move":" item(s) ready to copy"),14));
             for(Explorer.Entry entry:files.items)
                 body.addView(desk.label(entry.name,14));
-            body.addView(desk.button("Paste as desktop shortcuts",()->{
+            body.addView(desk.menuOption("Paste as desktop shortcuts",()->{
                 desk.hideSheet();desk.desktop.paste();
             }));
-            body.addView(desk.button("Copy paths as text",()->{
+            body.addView(desk.menuOption("Copy paths as text",()->{
                 ArrayList<String> paths=new ArrayList<>();
                 for(Explorer.Entry entry:files.items)paths.add(entry.file==null?entry.uri.toString():entry.file.getPath());
                 copyText(String.join("\n",paths));desk.toast("Paths copied.");
             }));
-            body.addView(desk.button("Clear file clipboard",()->{
+            body.addView(desk.menuOption("Clear file clipboard",()->{
                 stage(Collections.emptyList(),false);show(desk);
             }));
         }
         body.addView(desk.label("Text snippets",16));
-        body.addView(desk.button("Keep current Android text",()->{
+        body.addView(desk.menuOption("Keep current Android text",()->{
             ClipboardManager android=home.getSystemService(ClipboardManager.class);
             ClipData clip=android.getPrimaryClip();
             if(clip==null||clip.getItemCount()==0||clip.getItemAt(0).getText()==null){
@@ -73,10 +73,10 @@ final class ShellClipboard {
         }));
         for(String text:new ArrayList<>(snippets)){
             String label=text.replace('\n',' ').replace('\r',' ');
-            TextView row=desk.button(label,()->{copyText(text);desk.toast("Text copied.");});
+            TextView row=desk.menuOption(label,android.R.drawable.ic_menu_edit,()->{copyText(text);desk.toast("Text copied.");});
             body.addView(row);
         }
-        if(!snippets.isEmpty())body.addView(desk.button("Clear saved text snippets",()->{snippets.clear();show(desk);}));
+        if(!snippets.isEmpty())body.addView(desk.menuOption("Clear saved text snippets",()->{snippets.clear();show(desk);}));
         desk.sheet("Clipboard",body,"Close",null);
     }
 }

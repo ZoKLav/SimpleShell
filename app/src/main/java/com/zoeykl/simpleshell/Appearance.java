@@ -29,7 +29,13 @@ final class Appearance {
   }
 
 
-  int color(String role) { return color(role, dark); }
+  int color(String role) {
+    if (!prefs.getBoolean("separateFileIconPalette", false)) {
+      if (role.equals("folderColor")) return Glass.tint(0xffff5265);
+      if (role.equals("fileColor")) return Glass.tint(0xffffa1ac);
+    }
+    return color(role, dark);
+  }
 
   private int color(String role, boolean mode) {
     String preset = selected(mode);

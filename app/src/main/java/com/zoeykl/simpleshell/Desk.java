@@ -30,6 +30,8 @@ final class Desk extends FrameLayout {
     final List<Pane> panes=new ArrayList<>();
     final int ink,paper,accent,base;
     View menu;
+    int menuX,menuY;
+    private long menuPointTime=-1;
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     int units(int n){return Math.round(n/getResources().getDisplayMetrics().density);}
     LinearLayout row(boolean vertical){
@@ -61,7 +63,7 @@ final class Desk extends FrameLayout {
     ScrollView scroll(View v){ScrollView s=new ScrollView(c);s.addView(v);return s;}
     Desk(Home home,Context context,Display screen){
         super(context); h=home;c=context;display=screen;
-        ink=0xfff4eff0;paper=0xff2b272a;accent=h.theme.color("accent");base=0xff1d1b1e;
+        ink=0xfff4f3f4;paper=0xff28272a;accent=h.theme.color("accent");base=0xff1d1b1e;
         updateWallpaper();
         desktop=new DesktopLayout(this);
         LayoutParams area=new LayoutParams(F,F);area.bottomMargin=barHeight();
@@ -76,8 +78,8 @@ final class Desk extends FrameLayout {
         bar.addView(strip,flex());
         tray=new Tray(this);
         bar.addView(tray,W,F);
-        bar.setOnContextClickListener(v->{TaskWindow.open(this);return true;});
-        bar.setOnLongClickListener(v->{TaskWindow.open(this);return true;});
+        bar.setOnContextClickListener(v->{taskbarMenu(v);return true;});
+        bar.setOnLongClickListener(v->{taskbarMenu(v);return true;});
         TextView edge=center("",this::showDesktop);edge.setBackground(new Glass(Glass.BAR,dp(2)));bar.addView(edge,dp(16),F);
         addView(bar,new LayoutParams(F,barHeight(),Gravity.BOTTOM));
         if(h.main==null)post(()->{for(String id:h.p.getStringSet("widgets",Collections.emptySet()))widget(Integer.parseInt(id));});
@@ -134,30 +136,60 @@ final class Desk extends FrameLayout {
     void icons(){
         if(menu instanceof FrameLayout && ((FrameLayout)menu).getChildAt(0) instanceof Programs)((Programs)((FrameLayout)menu).getChildAt(0)).filter();
         desktop.refresh();pins.removeAllViews();
-        pins.addView(decorate(center("",this::files),new FileIcon(true,"",h.theme.color("folderColor")),false),dp(46),F);
+        pins.addView(decorate(center("",this::files),new FileIcon(true,"",h),false),dp(46),F);
         for(Program a:h.apps){
             if(has("pins",a)){TextView t=appButton(a,false);t.setText("");t.setTooltipText(title(a));pins.addView(t,dp(46),F);}
         }
     }
     TextView appButton(Program a,boolean tile){
         TextView t=decorate(button(title(a),()->launch(a)),icon(a),tile);
-        t.setOnLongClickListener(v->{options(a);return true;});
-        t.setOnContextClickListener(v->{options(a);return true;});
+        t.setOnLongClickListener(v->{options(a,v);return true;});
+        t.setOnContextClickListener(v->{options(a,v);return true;});
         return t;
     }
-    void options(Program a){
-        dismissMenu();
-        LinearLayout l=row(true);
-        for(String key:new String[]{"desktop","pins"}){
-            boolean on=has(key,a);
-            l.addView(button(key.equals("desktop")?(on?"Remove shortcut":"Add to desktop"):(on?"Unpin from taskbar":"Pin to taskbar"),()->{
-                h.toggle(key,a.key,!on);dismissMenu();
-            }));
+    void options(Program app,View anchor){
+        ShellMenu options=new ShellMenu(this,anchor,title(app));
+        options.item(android.R.drawable.ic_menu_view,"Open inside SimpleShell",()->launch(app));
+        if(!app.internalBrowser())options.item(android.R.drawable.ic_menu_directions,"Open externally",()->openExternally(app));
+        options.divider();
+        boolean onDesktop=has("desktop",app),pinned=has("pins",app);
+        options.item(android.R.drawable.ic_menu_add,onDesktop?"Remove desktop shortcut":"Add to desktop",
+                ()->h.toggle("desktop",app.key,!onDesktop));
+        options.item(android.R.drawable.ic_menu_set_as,pinned?"Unpin from taskbar":"Pin to taskbar",
+                ()->h.toggle("pins",app.key,!pinned));
+        if(!app.internalBrowser()){
+            options.divider();
+            options.item(android.R.drawable.ic_menu_info_details,"App information",()->open(
+                    new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+app.packageName()))));
         }
-        if(!a.internalBrowser())l.addView(button("App information",()->open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+a.packageName())))));
-        l.addView(button("Open inside SimpleShell",()->launch(a)));
-        if(!a.internalBrowser())l.addView(button("Open externally",()->openExternally(a)));
-        popup(scroll(l),296,222);
+        options.show();
+    }
+    private void taskbarMenu(View anchor){
+        ShellMenu actions=new ShellMenu(this,anchor,"Taskbar");
+        actions.item(android.R.drawable.ic_menu_manage,"Task Manager",()->TaskWindow.open(this));
+        actions.item(android.R.drawable.ic_menu_preferences,"Taskbar and Start settings",()->Personalization.appearance(control()));
+        actions.show();
+    }
+    private void rememberMenuPoint(MotionEvent event){
+        menuX=(int)event.getX();menuY=(int)event.getY();
+        menuPointTime=event.getEventTime();
+    }
+    boolean hasMenuPoint(int left,int top,int width,int height){
+        return menuPointTime>=0&&SystemClock.uptimeMillis()-menuPointTime<2000
+                &&menuX>=left&&menuX<left+width&&menuY>=top&&menuY<top+height;
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN)rememberMenuPoint(event);
+        return super.dispatchTouchEvent(event);
+    }
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event){
+        if(event.getActionMasked()==MotionEvent.ACTION_BUTTON_PRESS)rememberMenuPoint(event);
+        return super.dispatchGenericMotionEvent(event);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event){
+        if(menu!=null&&event.getKeyCode()==KeyEvent.KEYCODE_ESCAPE&&event.getAction()==KeyEvent.ACTION_DOWN)
+            return dismissMenu();
+        return super.dispatchKeyEvent(event);
     }
     void launch(Program a){
         h.log("Launch",name(a).flattenToShortString()+" • "+a.route.getAction());
@@ -234,12 +266,13 @@ final class Desk extends FrameLayout {
         win.place((layer.getWidth()-win.w)/2+offset,(layer.getHeight()-win.ySize)/2+offset,win.w,win.ySize);
     }
     boolean dismissMenu(){if(menu==null)return false;removeView(menu);menu=null;orb.setSelected(false);return true;}
-    void popup(View content,int width,int height){
+    void popup(View content,int width,int height){popup(content,width,height,Gravity.START);}
+    void popup(View content,int width,int height,int side){
         dismissMenu();
         FrameLayout shade=new FrameLayout(c);menu=shade;shade.setOnClickListener(v->dismissMenu());
         content.setClickable(true);content.setBackground(new Glass(Glass.PANEL,dp(10)));
         content.setPadding(dp(7),dp(7),dp(7),dp(7));
-        shade.addView(content,new LayoutParams(Math.min(dp(width),getWidth()),Math.min(dp(height),layer.getHeight()),Gravity.BOTTOM|Gravity.START));
+        shade.addView(content,new LayoutParams(Math.min(dp(width),getWidth()),Math.min(dp(height),layer.getHeight()),Gravity.BOTTOM|side));
         LayoutParams params=new LayoutParams(F,F);params.bottomMargin=barHeight();addView(shade,params);
     }
     void start(){
@@ -269,7 +302,7 @@ final class Desk extends FrameLayout {
         ArrayList<String> clearable=new ArrayList<>();
         for(StatusBarNotification item:Notices.items.values())
             if(item.isClearable()&&(filter==null||filter.equals(item.getPackageName())))clearable.add(item.getKey());
-        TextView clear=center(filter==null?"Clear all":"Clear list",()->{
+        TextView clear=ControlChrome.button(this,filter==null?"Clear all":"Clear list",()->{
             Notices listener=Notices.service;
             if(listener==null||clearable.isEmpty())return;
             try{listener.cancelNotifications(clearable.toArray(new String[0]));}
@@ -278,8 +311,10 @@ final class Desk extends FrameLayout {
         clear.setEnabled(Notices.service!=null&&!clearable.isEmpty());
         clear.setAlpha(clear.isEnabled()?1f:.45f);
         header.addView(clear,dp(87),F);
-        header.addView(center("⚙",()->{dismissMenu();Integration.notificationSettings(this);}),dp(40),F);
-        shell.addView(header,F,dp(41));
+        TextView settings=ControlChrome.button(this,"⚙",()->{dismissMenu();Integration.notificationSettings(this);});
+        settings.setContentDescription("Notification settings");
+        header.addView(settings,dp(48),F);
+        shell.addView(header,F,dp(48));
         LinearLayout list=row(true);
         if(Notices.service==null)list.addView(label("Notification listener disconnected",14));
         List<StatusBarNotification> all=new ArrayList<>(Notices.items.values());
@@ -291,7 +326,7 @@ final class Desk extends FrameLayout {
             Notification n=entry.getNotification();
             LinearLayout line=row(false);
             line.setGravity(Gravity.CENTER_VERTICAL);
-            line.setBackground(new Glass(Glass.WELL,dp(5)));
+            line.setBackground(new Glass(Glass.ROW,dp(5)));
             String name=entry.getPackageName();
             Drawable icon=null;
             try{
@@ -307,7 +342,7 @@ final class Desk extends FrameLayout {
             LinearLayout copy=row(true);
             TextView meta=label(name+"   ·   "+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
                     .format(new Date(entry.getPostTime())),11);
-            meta.setTextColor(0xffd7b7c0);
+            meta.setTextColor(0xffd2cdd0);
             copy.addView(meta);
             copy.addView(label(String.valueOf(n.extras.getCharSequence(Notification.EXTRA_TITLE,"")),15));
             CharSequence body=n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT,
@@ -324,12 +359,12 @@ final class Desk extends FrameLayout {
             });
             line.addView(copy,new LinearLayout.LayoutParams(0,W,1));
             if(entry.isClearable()){
-                TextView dismiss=center("×",()->{
+                TextView dismiss=ControlChrome.button(this,"×",()->{
                     try{if(Notices.service!=null)Notices.service.cancelNotification(entry.getKey());}
                     catch(RuntimeException e){toast("Android declined the clear request.");}
                 });
                 dismiss.setContentDescription("Dismiss notification");
-                line.addView(dismiss,dp(36),dp(38));
+                line.addView(dismiss,dp(48),dp(48));
             }
             LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(F,W);
             gap.bottomMargin=dp(6);
@@ -356,27 +391,60 @@ final class Desk extends FrameLayout {
         if(modal==null)return false;
         View old=modal;modal=null;removeView(old);return true;
     }
+    TextView menuOption(String title,Runnable open){
+        return menuOption(title,android.R.drawable.ic_menu_more,open);
+    }
+
+    TextView menuOption(String title,int resource,Runnable open){
+        TextView option=ControlChrome.button(this,title,open);
+        option.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        option.setPadding(dp(10),dp(6),dp(10),dp(6));
+        option.setCompoundDrawablePadding(dp(9));
+        Drawable icon=h.getDrawable(resource).mutate();
+        icon.setTint(Glass.tint(0xfff0cbd7));
+        LinearLayout.LayoutParams placement=new LinearLayout.LayoutParams(F,W);
+        placement.bottomMargin=dp(4);
+        option.setLayoutParams(placement);
+        return decorate(option,icon,false);
+    }
+
     void sheet(String title,View content,String primary,Runnable go){
+        sheet(title,content,primary,go,true);
+    }
+
+    void sheet(String title,View content,String primary,Runnable go,boolean scrollContent){
         dismissMenu();hideSheet();
         FrameLayout block=new FrameLayout(c);modal=block;
-        block.setBackgroundColor(0x65120d11);block.setClickable(true);block.setFocusableInTouchMode(true);
-        LinearLayout card=row(true);card.setClickable(true);card.setBackground(new Glass(Glass.PANEL,dp(9)));
+        block.setBackgroundColor(0x65101012);block.setClickable(true);block.setFocusableInTouchMode(true);
+        LinearLayout card=new LinearLayout(c){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                if(!scrollContent){
+                    int height=Math.min(dp(605),MeasureSpec.getSize(heightSpec));
+                    heightSpec=MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY);
+                }
+                super.onMeasure(widthSpec,heightSpec);
+            }
+        };
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setClickable(true);card.setBackground(new Glass(Glass.PANEL,dp(9)));
         card.setPadding(dp(4),dp(3),dp(4),dp(4));
         LinearLayout cap=row(false);TextView heading=label(title,16);heading.setTypeface(Typeface.DEFAULT_BOLD);
         cap.addView(heading,flex());TextView x=center("×",this::hideSheet);
-        x.setBackground(new Glass(Glass.CLOSE,dp(4)));cap.addView(x,dp(42),dp(34));card.addView(cap,F,dp(38));
+        x.setContentDescription("Close");
+        x.setBackground(new Glass(Glass.CLOSE,dp(4)));cap.addView(x,dp(48),dp(48));card.addView(cap,F,dp(50));
         LinearLayout well=row(true);well.setBackground(new Glass(Glass.WELL,dp(6)));
         well.setPadding(dp(12),dp(12),dp(12),dp(11));
-        ScrollView scroll=scroll(content);
-        well.addView(scroll,new LinearLayout.LayoutParams(F,W,1));
+        if(scrollContent)well.addView(scroll(content),new LinearLayout.LayoutParams(F,W,1));
+        else well.addView(content,fill());
         LinearLayout actions=row(false);actions.setGravity(Gravity.RIGHT);
-        if(go!=null)actions.addView(center("Cancel",this::hideSheet),dp(94),F);
+        if(go!=null)actions.addView(ControlChrome.button(this,"Cancel",this::hideSheet),dp(94),F);
         TextView ok=center(primary,()->{hideSheet();if(go!=null)go.run();});
-        ok.setBackground(new Glass(Glass.SELECT,dp(5)));actions.addView(ok,dp(138),F);
-        LinearLayout.LayoutParams footer=new LinearLayout.LayoutParams(F,dp(40));footer.topMargin=dp(12);well.addView(actions,footer);
-        card.addView(well,new LinearLayout.LayoutParams(F,W,1));
+        ok.setBackground(new Glass(Glass.ROW_ACTIVE,dp(5)));actions.addView(ok,dp(138),F);
+        LinearLayout.LayoutParams footer=new LinearLayout.LayoutParams(F,dp(48));footer.topMargin=dp(8);well.addView(actions,footer);
+        card.addView(well,scrollContent?new LinearLayout.LayoutParams(F,W,1):fill());
         block.setPadding(dp(12),dp(12),dp(12),dp(12));
-        block.addView(card,new LayoutParams(Math.min(dp(500),Math.max(dp(200),getWidth()-dp(24))),W,Gravity.CENTER));
+        int width=Math.min(dp(scrollContent?500:610),Math.max(1,getWidth()-dp(24)));
+        block.addView(card,new LayoutParams(width,scrollContent?W:F,Gravity.CENTER));
         addView(block,new LayoutParams(F,F));block.requestFocus();
     }
     void info(String title,String text){TextView detail=label(text,15);detail.setTextIsSelectable(true);sheet(title,detail,"Close",null);}
@@ -387,11 +455,14 @@ final class Desk extends FrameLayout {
         input.requestFocus();
     }
     void confirm(String msg,Runnable job){ask("Administrator access",msg,"Continue",job);}
-    void settings(){
+    void settings(){control();}
+    Control control(){
         dismissMenu();
-        for(Pane p:panes)if(p.body instanceof Control){p.focusPane();return;}
-        Pane w=pane("Control Panel",new Control(this),810,512,-1);
+        for(Pane p:panes)if(p.body instanceof Control){p.focusPane();return (Control)p.body;}
+        Control control=new Control(this);
+        Pane w=pane("Control Panel",control,880,575,-1);
         w.place((layer.getWidth()-w.w)/2,(layer.getHeight()-w.ySize)/2,w.w,w.ySize);
+        return control;
     }
     void widget(int id){
         AppWidgetProviderInfo info=h.widgets.getAppWidgetInfo(id);if(info==null)return;
@@ -406,15 +477,18 @@ final class Desk extends FrameLayout {
         dismissMenu();Pane p=new Pane(title,content,width,height,widget);
         panes.add(p);layer.addView(p);p.fit();p.focusPane();return p;
     }
-    void minimizeTop(){
+    void back(){
+        if(hideSheet()||dismissMenu())return;
         for(int i=layer.getChildCount()-1;i>=0;i--){
-            Pane p=(Pane)layer.getChildAt(i);
-            if(p.widget<0 && p.getVisibility()==VISIBLE){
-                if(p.body instanceof AppPanel&&!((AppPanel)p.body).released){((AppPanel)p.body).back();return;}
-                if(p.body instanceof GalleryBrowser&&((GalleryBrowser)p.body).back())return;
-                if(p.body instanceof BrowserPane&&((BrowserPane)p.body).goBack())return;
-                p.minimize();return;
-            }
+            Pane pane=(Pane)layer.getChildAt(i);
+            if(pane.widget>=0||pane.getVisibility()!=VISIBLE)continue;
+            if(pane.body instanceof Control)((Control)pane.body).backPage();
+            else if(pane.body instanceof Explorer)((Explorer)pane.body).backLocation();
+            else if(pane.body instanceof AppPanel&&!((AppPanel)pane.body).released)((AppPanel)pane.body).back();
+            else if(pane.body instanceof GalleryBrowser)((GalleryBrowser)pane.body).back();
+            else if(pane.body instanceof GalleryPane)pane.close();
+            else if(pane.body instanceof BrowserPane)((BrowserPane)pane.body).goBack();
+            return;
         }
     }
     boolean quickLookKey(){
@@ -538,18 +612,13 @@ final class Desk extends FrameLayout {
             top.getLayoutParams().height=dp(h.p.getInt("titleHeight",38));
             top.setLayoutParams(top.getLayoutParams());
             caption.setTextColor(h.p.getInt("titleText",ink));
-            top.setBackgroundColor(h.p.getInt("titleFill",Color.TRANSPARENT));
+            int titleColor=h.p.getInt("titleFill",Color.TRANSPARENT);
+            top.setBackground(titleColor==Color.TRANSPARENT?null:new Glass(Glass.BAR,dp(5),titleColor));
             caption.setGravity(Gravity.CENTER_VERTICAL|(h.p.getBoolean("titleCentered",false)?Gravity.CENTER_HORIZONTAL:Gravity.START));
             min.setVisibility(h.p.getBoolean("titleMinimize",true)?VISIBLE:GONE);
             maxButton.setVisibility(h.p.getBoolean("titleMaximize",true)?VISIBLE:GONE);
             int radius=dp(h.p.getInt("windowCorner",8)),frame=h.p.getInt("frameColor",Color.TRANSPARENT);
-            if(frame==Color.TRANSPARENT)setBackground(new Glass(Glass.PANEL,radius));
-            else{
-                GradientDrawable custom=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{Appearance.blend(frame,Color.WHITE,.22f),frame,Appearance.blend(frame,Color.BLACK,.35f)});
-                custom.setCornerRadius(radius);custom.setStroke(dp(1),Appearance.blend(frame,Color.WHITE,.4f));
-                setBackground(custom);
-            }
+            setBackground(new Glass(Glass.PANEL,radius,frame));
         }
         void maximize(){if(snapZone==SnapGuide.TOP)restore();else snap(SnapGuide.TOP);}
         void snap(int zone){

@@ -5,8 +5,6 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
-import android.graphics.drawable.StateListDrawable;
-import android.graphics.drawable.ColorDrawable;
 import android.view.KeyEvent;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
@@ -48,10 +46,10 @@ final class Programs extends LinearLayout {
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.setTextSize(14);
         search.setTextColor(desk.ink);
-        search.setHintTextColor(0xffbfb3b7);
+        search.setHintTextColor(0xffbdb9bd);
         search.setHint("Search programs");
         search.setPadding(desk.dp(9), 0, desk.dp(6), 0);
-        search.setBackground(new Glass(Glass.BAR, desk.dp(4)));
+        search.setBackground(new Glass(Glass.ROW, desk.dp(4)));
         programs.addView(search, -1, desk.dp(40));
         search.setOnEditorActionListener((v, id, event) -> {
             if (event != null && event.getAction() != KeyEvent.ACTION_UP) return true;
@@ -78,6 +76,7 @@ final class Programs extends LinearLayout {
         shortcuts.addView(desk.scroll(links), desk.fill());
         link(links, "SimpleFiles", desk::files);
         link(links, "SimpleGallery", () -> GalleryBrowser.open(desk));
+        link(links, "SimpleEditor", () -> GalleryPane.pick(desk));
         link(links, "SimplePlayer", () -> PlayerPane.open(desk));
         link(links, "Clipboard", () -> desk.h.clipboard.show(desk));
         link(links, "Browser", () -> BrowserPane.open(desk));
@@ -92,7 +91,7 @@ final class Programs extends LinearLayout {
         link(links, "Widgets", () -> { desk.dismissMenu(); desk.h.pick(); });
         link(links, "Android settings", desk::launchAndroidSettings);
         TextView close = desk.center("Close shell", desk.h::finish);
-        close.setBackground(new Glass(Glass.BAR, desk.dp(5)));
+        close.setBackground(new Glass(Glass.ROW, desk.dp(5)));
         shortcuts.addView(close, -1, desk.dp(40));
 
         setFocusableInTouchMode(true);
@@ -100,7 +99,11 @@ final class Programs extends LinearLayout {
     }
 
     private void link(LinearLayout parent, String title, Runnable action) {
-        parent.addView(desk.button(title, action), -1, desk.dp(42));
+        TextView item=ControlChrome.button(desk,title,action);
+        item.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams placement=new LinearLayout.LayoutParams(-1,-2);
+        placement.bottomMargin=desk.dp(4);
+        parent.addView(item,placement);
     }
 
     private void activate(Program entry, String source) {
@@ -116,12 +119,9 @@ final class Programs extends LinearLayout {
         row.setContentDescription(title);
         row.setTooltipText(title);
         row.setPadding(desk.dp(4),0,desk.dp(6),0);
-        StateListDrawable highlight=new StateListDrawable();
-        for(int state:new int[]{android.R.attr.state_pressed,android.R.attr.state_focused,android.R.attr.state_hovered})
-            highlight.addState(new int[]{state},new Glass(Glass.SELECT,desk.dp(5)));
-        highlight.addState(new int[0],new ColorDrawable(0));
-        row.setBackground(highlight);
-        int rowHeight=desk.h.p.getBoolean("compactStart",false)?35:44;
+        ControlChrome.background(desk,row,Glass.ROW,false);
+        boolean compact=desk.h.p.getBoolean("compactStart",false);
+        int rowHeight=compact?35:48;
         int cell=rowHeight-4;
         row.addView(new LauncherIcon(desk,desk.icon(entry),4),desk.dp(cell),desk.dp(cell));
         TextView label=desk.label(title,14);
@@ -129,9 +129,11 @@ final class Programs extends LinearLayout {
         label.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(label,desk.flex());
         row.setOnClickListener(view->activate(entry,"Program row"));
-        row.setOnLongClickListener(view->{desk.options(entry);return true;});
-        row.setOnContextClickListener(view->{desk.options(entry);return true;});
-        rows.addView(row,-1,desk.dp(rowHeight));
+        row.setOnLongClickListener(view->{desk.options(entry,view);return true;});
+        row.setOnContextClickListener(view->{desk.options(entry,view);return true;});
+        LinearLayout.LayoutParams placement=new LinearLayout.LayoutParams(-1,desk.dp(rowHeight));
+        placement.bottomMargin=desk.dp(3);
+        rows.addView(row,placement);
         visible.add(entry);
     }
 
@@ -180,7 +182,7 @@ final class Programs extends LinearLayout {
     private void section(String title) {
         TextView label = desk.label(title, 12);
         label.setTypeface(Typeface.DEFAULT_BOLD);
-        label.setTextColor(0xffffa5b2);
+        label.setTextColor(Glass.tint(0xffffa5b2));
         rows.addView(label, -1, desk.dp(26));
     }
 }

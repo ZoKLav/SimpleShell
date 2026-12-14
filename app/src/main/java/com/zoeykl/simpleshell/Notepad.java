@@ -76,7 +76,7 @@ final class Notepad extends LinearLayout {
     private void chooseOpen(){
         LinearLayout candidates=desk.row(true);
         File[] files=workspace().listFiles(file->file.isFile() && file.length()<=LIMIT && file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".txt"));
-        if(files!=null)for(File file:files)candidates.addView(desk.button(file.getName(),()->{
+        if(files!=null)for(File file:files)candidates.addView(desk.menuOption(file.getName(),android.R.drawable.ic_menu_edit,()->{
             desk.hideSheet();open(file);
         }));
         if(candidates.getChildCount()==0)candidates.addView(desk.label("Workspace has no text notes.",14));

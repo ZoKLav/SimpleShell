@@ -45,13 +45,13 @@ public final class Home extends Activity implements DisplayManager.DisplayListen
     protected void onCreate(Bundle state){
         super.onCreate(state);
         diagnostics=new Diagnostics(this);
-        log("Shell","SimpleShell 0.15 • Android API "+Build.VERSION.SDK_INT+" • "+Build.MODEL);
-        getWindow().setNavigationBarColor(0xff252225);
-        getWindow().setStatusBarColor(0xff252225);
+        log("Shell","SimpleShell 0.16.8 • Android API "+Build.VERSION.SDK_INT+" • "+Build.MODEL);
         p=getSharedPreferences("prefs",0);
+        Personalization.restoreGlassDefault(p);
         monitor=new TaskMonitor(this);
         clipboard=new ShellClipboard(this);
         Glass.configure(p);
+        updateSystemBars();
         theme=new Appearance(this);
         manager=getSystemService(DisplayManager.class);
         widgets=AppWidgetManager.getInstance(this);
@@ -71,6 +71,11 @@ public final class Home extends Activity implements DisplayManager.DisplayListen
         Notices.refresh=()->{for(Desk d:desks){d.status();d.refreshNoticePopup();}};
         Notices.connection=connected->log("Notifications",connected?"Listener connected":"Listener disconnected");
     }
+    void updateSystemBars(){
+        int color=Glass.tint(0xff292329);
+        getWindow().setNavigationBarColor(color);
+        getWindow().setStatusBarColor(color);
+    }
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putInt("pending",pending);}
     void reload(){
         worker.execute(()->{
@@ -89,10 +94,20 @@ public final class Home extends Activity implements DisplayManager.DisplayListen
             });
         });
     }
+    private final BroadcastReceiver batteryChanged=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            for(Desk desk:desks)desk.tray.refreshBattery();
+        }
+    };
+
     protected void onStart(){
         super.onStart();
         try{host.startListening();}catch(RuntimeException e){say(e.toString());}
         manager.registerDisplayListener(this,null);
+        IntentFilter batteryEvents=new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+        batteryEvents.addAction(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(batteryChanged,batteryEvents,Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(batteryChanged,batteryEvents);
         sync();
         tick.run();
         taskTick.run();
@@ -113,6 +128,7 @@ public final class Home extends Activity implements DisplayManager.DisplayListen
         timer.removeCallbacks(tick);
         timer.removeCallbacks(taskTick);
         manager.unregisterDisplayListener(this);
+        unregisterReceiver(batteryChanged);
         try{host.stopListening();}catch(RuntimeException ignored){}
         for(int id:new ArrayList<>(screens.keySet())) remove(id);
         super.onStop();
@@ -131,7 +147,15 @@ public final class Home extends Activity implements DisplayManager.DisplayListen
             int id=d.getDisplayId();
             if(id==main.display.getDisplayId()||screens.containsKey(id)||(d.getFlags()&Display.FLAG_PRIVATE)!=0)continue;
             try{
-                Presentation w=new Presentation(this,d);
+                Presentation w=new Presentation(this,d){
+                    @Override public void onBackPressed(){
+                        for(Desk current:desks){
+                            if(current.display.getDisplayId()!=id)continue;
+                            current.back();
+                            return;
+                        }
+                    }
+                };
                 Desk desk=new Desk(this,w.getContext(),d);
                 w.setContentView(desk);
                 w.show();
@@ -167,28 +191,26 @@ public final class Home extends Activity implements DisplayManager.DisplayListen
     void pick(){
         if(pending!=-1)return;
         try{
-            List<AppWidgetProviderInfo> providers=new ArrayList<>(widgets.getInstalledProviders());
-            PackageManager pm=getPackageManager();
-            providers.sort((a,b)->String.valueOf(a.loadLabel(pm)).compareToIgnoreCase(String.valueOf(b.loadLabel(pm))));
+            List<AppWidgetProviderInfo> providers=widgets.getInstalledProviders();
             if(providers.isEmpty()){say("Android reports no installed widget providers.");return;}
-            android.widget.LinearLayout options=main.row(true);
-            for(AppWidgetProviderInfo provider:providers)options.addView(main.button(provider.loadLabel(pm),()->{
-                main.hideSheet();
-                try{
-                    pending=host.allocateAppWidgetId();
-                    if(widgets.bindAppWidgetIdIfAllowed(pending,provider.getProfile(),provider.provider,null)){
-                        configureWidget();
-                    }else{
-                        Intent bind=new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,pending)
-                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,provider.provider)
-                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE,provider.getProfile());
-                        startActivityForResult(bind,10);
-                    }
-                }catch(Exception e){cancelWidget();say("Widget binding unavailable. "+e);}
-            }));
-            main.sheet("Desktop widgets",options,"Close",null);
-        }catch(Exception e){say(e.toString());}
+            new WidgetPicker(main,providers,this::bindWidget).show();
+        }catch(RuntimeException e){say(e.toString());}
+    }
+    private void bindWidget(AppWidgetProviderInfo provider){
+        if(pending!=-1)return;
+        main.hideSheet();
+        try{
+            pending=host.allocateAppWidgetId();
+            if(widgets.bindAppWidgetIdIfAllowed(pending,provider.getProfile(),provider.provider,null)){
+                configureWidget();
+            }else{
+                Intent bind=new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,pending)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,provider.provider)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE,provider.getProfile());
+                startActivityForResult(bind,10);
+            }
+        }catch(Exception e){cancelWidget();say("Widget binding unavailable. "+e);}
     }
     void configureWidget(){
         AppWidgetProviderInfo info=widgets.getAppWidgetInfo(pending);
@@ -253,7 +275,7 @@ public final class Home extends Activity implements DisplayManager.DisplayListen
         if(!key.equals("widgets"))for(Desk d:desks)d.icons();
     }
     protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(!Integration.handle(this,i))main.showDesktop();}
-    public void onBackPressed(){if(!main.hideSheet()&&!main.dismissMenu())main.minimizeTop();}
+    public void onBackPressed(){if(main!=null)main.back();}
     public boolean dispatchKeyEvent(KeyEvent e){
         if(e.getAction()==KeyEvent.ACTION_DOWN && e.getRepeatCount()==0 && main!=null){
             if(e.getKeyCode()==KeyEvent.KEYCODE_SPACE&&!e.isMetaPressed()&&!e.isCtrlPressed()&&main.quickLookKey())return true;

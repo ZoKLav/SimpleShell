@@ -41,7 +41,7 @@ final class AppPanel extends FrameLayout implements TextureView.SurfaceTextureLi
     volatile DataOutputStream events;
     VirtualDisplay display;
     Surface surface;
-    int width,height,dpi;
+    int width,height,dpi,automaticDpi;
     volatile boolean released,ready;
     boolean frame;
     final Runnable resize=()->resizeDisplay();
@@ -181,16 +181,21 @@ final class AppPanel extends FrameLayout implements TextureView.SurfaceTextureLi
         post(()->{if(!released){desk.h.log("Host",component.getPackageName()+" • "+title);message.setText(title+"…");desk.h.lastLaunch=component.getPackageName()+"\n"+title;}});
     }
     void dimensions(){
-        float ratio=Math.min(1.6f,2048f/Math.max(1,Math.max(screen.getWidth(),screen.getHeight())));
+        float ratio=Math.min(desk.h.p.getInt("hostScale",160)/100f,2048f/Math.max(1,Math.max(screen.getWidth(),screen.getHeight())));
         width=Math.max(160,Math.round(screen.getWidth()*ratio));
         height=Math.max(120,Math.round(screen.getHeight()*ratio));
 
+    }
+    private int density(){
+        int override=desk.h.p.getInt("hostDpi",0);
+        return override>0?override:automaticDpi;
     }
     public void onSurfaceTextureAvailable(SurfaceTexture texture,int w,int h){
         if(released||display!=null)return;
         try{
             dimensions();
-            dpi=Math.max(120,Math.min(420,Math.round(width*160f/Math.max(420,desk.units(screen.getWidth())))));
+            automaticDpi=Math.max(120,Math.min(420,Math.round(width*160f/Math.max(420,desk.units(screen.getWidth())))));
+            dpi=density();
             texture.setDefaultBufferSize(width,height);
             surface=new Surface(texture);
             // Private displays discard their content when released.
@@ -344,9 +349,10 @@ final class AppPanel extends FrameLayout implements TextureView.SurfaceTextureLi
     void resizeDisplay(){
         if(released||display==null||!screen.isAvailable()||screen.getWidth()<2||screen.getHeight()<2)return;
         try{
-            int previousWidth=width,previousHeight=height;
+            int previousWidth=width,previousHeight=height,previousDpi=dpi;
             dimensions();
-            if(width==previousWidth&&height==previousHeight)return;
+            dpi=density();
+            if(width==previousWidth&&height==previousHeight&&dpi==previousDpi)return;
             screen.getSurfaceTexture().setDefaultBufferSize(width,height);
             display.resize(width,height,dpi);
         }catch(Exception e){failure("Display resize failed",e.toString());}

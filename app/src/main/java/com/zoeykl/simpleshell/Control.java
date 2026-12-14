@@ -14,84 +14,198 @@ final class Control extends LinearLayout {
     final String[] topics={"Display","App hosting","File Explorer Options","Home and startup","Android integration","Administrative tools","Personalization","Programs and Features"};
     final LinearLayout nav,body;
     final ScrollView scroll,sidebar;
-    final LinearLayout compactBar;
+    final Map<String,TextView> navigation=new LinkedHashMap<>();
+    final TextView backButton,forwardButton,breadcrumb;
+    final ArrayDeque<Page> back=new ArrayDeque<>(),forward=new ArrayDeque<>();
+    final ControlCatalog catalog;
+    Page current;
+
+    private static final class Page {
+        final String title,category;
+        final Runnable content;
+        int scrollY;
+        Page(String title,String category,Runnable content){
+            this.title=title;this.category=category;this.content=content;
+        }
+    }
     int selected;
     Control(Desk desk){
         super(desk.c);d=desk;h=d.h;
+        setOrientation(VERTICAL);
+        catalog=new ControlCatalog(this);
+        LinearLayout tools=d.row(false);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setPadding(dp(4),dp(4),dp(4),dp(4));
+        tools.setBackground(new Glass(Glass.WELL,dp(8)));
+        backButton=ControlChrome.button(d,"‹",this::backPage);
+        backButton.setTextSize(26);backButton.setContentDescription("Back");
+        forwardButton=ControlChrome.button(d,"›",()->history(forward,back));
+        forwardButton.setTextSize(26);forwardButton.setContentDescription("Forward");
+        tools.addView(backButton,toolbarSlot(48));tools.addView(forwardButton,toolbarSlot(48));
+        breadcrumb=d.button("Control Panel",this::breadcrumbMenu);
+        ControlChrome.background(d,breadcrumb,Glass.ROW,false);
+        breadcrumb.setContentDescription("Control Panel location");
+        LayoutParams address=new LayoutParams(0,dp(48),1);
+        address.setMargins(dp(2),0,dp(2),0);
+        tools.addView(breadcrumb,address);
+        TextView find=ControlChrome.button(d,"Search",()->d.edit("Search Control Panel","",catalog::search));
+        tools.addView(find,toolbarSlot(69));
+        addView(tools,-1,dp(56));
+
+        LinearLayout workspace=d.row(false);
+        addView(workspace,d.fill());
         nav=d.row(true);body=d.row(true);scroll=d.scroll(body);
-        nav.setBackground(new Glass(Glass.BAR,dp(6)));
-        nav.setPadding(dp(7),dp(12),dp(7),dp(12));
-        body.setPadding(dp(17),dp(14),dp(17),dp(17));
+        nav.setPadding(dp(5),dp(4),dp(5),dp(8));
+        nav.setBackground(new Glass(Glass.WELL,dp(8)));
+        body.setPadding(dp(8),dp(8),dp(8),dp(12));
         sidebar=d.scroll(nav);
-        addView(sidebar,dp(186),-1);
-        LinearLayout screen=d.row(true);
-        addView(screen,d.flex());
-        compactBar=d.row(false);
-        compactBar.setBackground(new Glass(Glass.BAR,dp(4)));
-        compactBar.addView(d.button("Control Panel Home",this::home),d.flex());
-        compactBar.addView(d.center("Categories",this::categories),dp(94),-1);
-        compactBar.setVisibility(GONE);
-        screen.addView(compactBar,-1,dp(43));
-        screen.addView(scroll,d.fill());
-        TextView brand=d.label("SimpleShell",19);brand.setTypeface(Typeface.DEFAULT_BOLD);nav.addView(brand,-1,dp(48));
-        nav.addView(d.button("Control Panel Home",this::home),-1,dp(44));
-        for(int i=0;i<topics.length;i++){
-            int page=i;
-            TextView tab=d.button(topics[i],()->showPage(page));tab.setTextSize(15);
-            nav.addView(tab,-1,dp(46));
-        }
-        nav.addView(d.label("Version 0.15",12));home();
+        sidebar.setFillViewport(true);
+        LayoutParams rail=new LayoutParams(dp(174),-1);
+        rail.setMargins(dp(3),dp(6),0,dp(5));
+        workspace.addView(sidebar,rail);
+        workspace.addView(scroll,d.flex());
+        addNavigation("Control Panel",this::home);
+        addNavigation("All Control Panel Items",catalog::allItems);
+        for(String group:ControlCatalog.GROUPS)addNavigation(group,()->catalog.category(group));
+        home();
     }
+
+    private LayoutParams toolbarSlot(int width){
+        LayoutParams params=new LayoutParams(dp(width),dp(48));
+        params.setMargins(dp(2),0,dp(2),0);
+        return params;
+    }
+
+    private void addNavigation(String label,Runnable action){
+        TextView button=ControlChrome.button(d,label,action);
+        button.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        button.setPadding(dp(8),dp(5),dp(6),dp(5));
+        navigation.put(label,button);
+        LayoutParams params=new LayoutParams(-1,-2);
+        params.bottomMargin=dp(4);
+        nav.addView(button,params);
+    }
+
     @Override protected void onMeasure(int width,int height){
-        boolean narrow=MeasureSpec.getSize(width)<dp(620);
-        sidebar.setVisibility(narrow?GONE:VISIBLE);
-        compactBar.setVisibility(narrow?VISIBLE:GONE);
+        sidebar.setVisibility(MeasureSpec.getSize(width)<dp(650)?GONE:VISIBLE);
         super.onMeasure(width,height);
     }
-    private void categories(){
-        LinearLayout list=d.row(true);
-        for(int i=0;i<topics.length;i++){
-            int index=i;
-            list.addView(d.button(topics[i],()->{d.hideSheet();showPage(index);}));
+
+    int contentWidth(){
+        int width=getWidth()>0?getWidth():Math.min(d.getWidth(),dp(880));
+        return width-(width>=dp(650)?dp(177):0)-dp(16);
+    }
+    @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight){
+        super.onSizeChanged(width,height,oldWidth,oldHeight);
+        if(width!=oldWidth&&current!=null&&current.category==null)
+            post(()->{if(current!=null&&current.category==null)redraw();});
+    }
+    private void breadcrumbMenu(){
+        ShellMenu locations=new ShellMenu(d,breadcrumb,"Control Panel");
+        locations.item(android.R.drawable.ic_menu_preferences,"Control Panel Home",this::home);
+        locations.item(android.R.drawable.ic_menu_agenda,"All Control Panel Items",catalog::allItems);
+        locations.divider();
+        for(String category:ControlCatalog.GROUPS)
+            locations.item(ControlCatalog.icon(category),category,()->catalog.category(category));
+        locations.show();
+    }
+    void route(String title,String category,Runnable content){
+        if(current!=null){
+            current.scrollY=scroll.getScrollY();
+            if(current.title.equals(title)&&Objects.equals(current.category,category)){
+                Page replacement=new Page(title,category,content);
+                replacement.scrollY=current.scrollY;
+                draw(replacement);
+                return;
+            }
+            back.push(current);
+            forward.clear();
         }
-        d.sheet("Control Panel categories",list,"Close",null);
+        draw(new Page(title,category,content));
+    }
+    void backPage(){history(back,forward);}
+    private void history(ArrayDeque<Page> from,ArrayDeque<Page> to){
+        if(from.isEmpty())return;
+        current.scrollY=scroll.getScrollY();
+        to.push(current);
+        draw(from.pop());
+    }
+    boolean onPage(String title){return current!=null&&current.title.equals(title);}
+    void redraw(){
+        if(current==null)return;
+        current.scrollY=scroll.getScrollY();
+        draw(current);
+    }
+    private void draw(Page page){
+        current=page;
+        selected=-1;
+        body.removeAllViews();
+        String location=page.category==null?page.title:page.category+"  ›  "+page.title;
+        breadcrumb.setText(location+"  ⌄");
+        breadcrumb.setContentDescription("Control Panel location, "+location);
+        backButton.setEnabled(!back.isEmpty());backButton.setAlpha(back.isEmpty()?.55f:1f);
+        forwardButton.setEnabled(!forward.isEmpty());forwardButton.setAlpha(forward.isEmpty()?.55f:1f);
+        String active=page.category==null?page.title:page.category;
+        for(Map.Entry<String,TextView> link:navigation.entrySet()){
+            boolean selected=link.getKey().equals(active);
+            link.getValue().setSelected(selected);
+            ControlChrome.background(d,link.getValue(),Glass.ROW,selected);
+        }
+        LinearLayout title=ControlChrome.heading(d,page.title,page.category,ControlCatalog.icon(active),
+                ControlChrome.badgeColor(d));
+        LayoutParams banner=new LayoutParams(-1,-2);
+        banner.bottomMargin=dp(8);
+        body.addView(title,banner);
+        page.content.run();
+        scroll.post(()->{if(current==page)scroll.scrollTo(0,page.scrollY);});
     }
     int dp(int n){return d.dp(n);}
     void sub(String text){
-        TextView t=d.label(text,14);t.setTextColor(0xffcbbfc3);t.setPadding(dp(6),dp(4),dp(6),dp(11));body.addView(t);
+        TextView t=d.label(text,14);t.setTextColor(0xffccc8cc);t.setPadding(dp(6),dp(4),dp(6),dp(11));body.addView(t);
     }
     void action(String name,String detail,Runnable job){
-        LinearLayout line=d.row(false);line.setGravity(Gravity.CENTER_VERTICAL);
-        line.setBackground(new Glass(Glass.WELL,dp(6)));line.setPadding(dp(7),dp(7),dp(6),dp(7));
-        LinearLayout text=d.row(true);
-        TextView caption=d.label(name,16);caption.setTypeface(Typeface.DEFAULT_BOLD);
-        text.addView(caption);TextView hint=d.label(detail,13);hint.setTextColor(0xffcbbfc3);text.addView(hint);
-        line.addView(text,new LayoutParams(0,-2,1));
-        TextView arrow=d.center("›",job);arrow.setTextSize(24);arrow.setTextColor(0xffffa4b2);
-        line.addView(arrow,dp(40),dp(40));line.setOnClickListener(v->job.run());
-        line.setFocusable(true);line.setOnHoverListener((v,e)->{v.setBackground(new Glass(e.getActionMasked()==MotionEvent.ACTION_HOVER_EXIT?Glass.WELL:Glass.SELECT,dp(6)));return false;});
-        LayoutParams params=new LayoutParams(-1,-2);params.bottomMargin=dp(6);body.addView(line,params);
+        LinearLayout item=ControlChrome.entry(d,name,detail,0,0,false,Glass.ROW,job);
+        LayoutParams placement=new LayoutParams(-1,-2);
+        placement.bottomMargin=dp(6);
+        body.addView(item,placement);
     }
-    void home(){
-        selected=-1;
-        for(int i=0;i<topics.length;i++)nav.getChildAt(i+2).setBackground(null);
-        body.removeAllViews();
-        scroll.scrollTo(0,0);
-        TextView title=d.label("Control Panel",24);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        body.addView(title);
-        new ControlCatalog(this).attach();
+    void choice(String name,String detail,boolean value,java.util.function.Consumer<Boolean> update){
+        LinearLayout line=d.row(false);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setMinimumHeight(dp(54));
+        line.setPadding(dp(8),dp(4),dp(10),dp(4));
+        line.setBackground(new Glass(Glass.ROW,dp(7)));
+        LinearLayout copy=d.row(true);
+        TextView title=d.label(name,15);title.setTypeface(Typeface.DEFAULT_BOLD);
+        copy.addView(title);
+        if(detail!=null)copy.addView(d.label(detail,12));
+        line.addView(copy,new LayoutParams(0,-2,1));
+        Switch toggle=new Switch(d.c);
+        toggle.setMinHeight(dp(48));toggle.setMinWidth(dp(64));
+        toggle.setContentDescription(name);
+        toggle.setThumbTintList(android.content.res.ColorStateList.valueOf(0xfff5eaf2));
+        int[][] states={{android.R.attr.state_checked},{}};
+        int[] colors={Glass.tint(0xffe06283),0xff776772};
+        toggle.setTrackTintList(new android.content.res.ColorStateList(states,colors));
+        toggle.setChecked(value);
+        toggle.setOnCheckedChangeListener((button,checked)->update.accept(checked));
+        line.addView(toggle,-2,-2);
+        line.setOnClickListener(v->toggle.toggle());
+        LayoutParams placement=new LayoutParams(-1,-2);placement.bottomMargin=dp(6);
+        body.addView(line,placement);
     }
-    void systemPage(String title,String action,String button){
-        selected=-2;
-        body.removeAllViews();
-        scroll.scrollTo(0,0);
-        TextView header=d.label(title,23);header.setTypeface(Typeface.DEFAULT_BOLD);body.addView(header);
-        if(Settings.ACTION_DATE_SETTINGS.equals(action))
-            action("View calendar","Open the desktop clock and month view.",d.tray::openCalendar);
-        action(button,"This setting is managed by Android.",()->d.open(new Intent(action)));
+    void home(){catalog.home();}
+    void systemPage(String title,String category,String setting){
+        route(title,category,()->systemLink(title,setting));
+    }
+    void systemLink(String label,String setting){
+        Intent intent=new Intent(setting);
+        boolean available=intent.resolveActivity(h.getPackageManager())!=null;
+        action(label,available?"Managed by Android":"Open Android Settings",()->d.open(
+                available?intent:new Intent(Settings.ACTION_SETTINGS)));
     }
     void managePrograms(){
+        systemLink("Android installed apps",Settings.ACTION_APPLICATION_SETTINGS);
         body.addView(d.label("Show in Start",16));
         EditText search=new EditText(d.c);
         search.setSingleLine();search.setHint("Filter programs");search.setTextColor(d.ink);
@@ -120,28 +234,21 @@ final class Control extends LinearLayout {
     }
     private void fileOption(String title,String key,boolean defaultValue){
         boolean on=h.p.getBoolean(key,defaultValue);
-        action(title,on?"On":"Off",()->{
-            h.p.edit().putBoolean(key,!on).apply();
+        choice(title,null,on,value->{
+            h.p.edit().putBoolean(key,value).apply();
             for(Desk desk:h.desks)for(Desk.Pane pane:desk.panes)
                 if(pane.body instanceof Explorer)((Explorer)pane.body).applyFolderOptions();
             showPage(2);
         });
     }
     void showPage(int page){
+        route(topics[page],ControlCatalog.GROUPS[new int[]{4,0,4,0,6,0,4,3}[page]],()->content(page));
+    }
+    private void content(int page){
         selected=page;
-        for(int i=0;i<topics.length;i++)nav.getChildAt(i+2).setBackground(i==page?new Glass(Glass.SELECT,dp(6)):null);
-        body.removeAllViews();scroll.scrollTo(0,0);
-        TextView title=d.label(topics[page],23);title.setTypeface(Typeface.DEFAULT_BOLD);body.addView(title);
         switch(page){
         case 0:
-            sub("Display "+d.display.getDisplayId()+"    •    "+d.getWidth()+" × "+d.getHeight()+" px    •    "+getResources().getDisplayMetrics().densityDpi+" dpi");
-            boolean extend=h.p.getBoolean("extend",true);
-            action("Extend desktop    "+(extend?"On":"Off"),"Use additional public displays when connected.",()->{
-                h.p.edit().putBoolean("extend",!extend).apply();h.sync();showPage(0);
-            });
-            action("Desktop widgets","Add a widget to the primary desktop.",h::pick);
-            action("Notifications","Open notification access and listener status.",()->showPage(4));
-            action("SimpleFiles","Browse folders in the desktop file manager.",d::files);break;
+            DisplaySettings.attach(this);break;
         case 1:
             sub("Apps open inside SimpleShell by default. Third-party hosting requires device support and root. Use Open externally at the far left of an app window’s title bar or from the app menu.");
             action("Diagnostic log","View and copy recent Start, launch and root events.",()->h.diagnostics.show(d));
@@ -156,19 +263,24 @@ final class Control extends LinearLayout {
             fileOption("Show hidden dot files","filesShowHidden",true);
             fileOption("Show file extensions","filesExtensions",true);
             fileOption("Single-click to open","filesSingleClick",false);
-            sub("Choose a folder and document color. The glass frame stays the same.");
+            boolean independent=h.p.getBoolean("separateFileIconPalette",false);
+            action("Follow desktop accent",independent?"Use the desktop color for folder and document icons.":"On",()->{
+                h.p.edit().remove("separateFileIconPalette").apply();
+                Personalization.apply(h);redraw();
+            });
+            sub("File icon palettes");
             for(boolean dark:new boolean[]{true,false})for(Appearance.Palette palette:h.theme.presets(dark)){
                 LinearLayout item=d.row(false);item.setGravity(Gravity.CENTER_VERTICAL);
-                boolean active=dark==h.theme.dark&&palette.id.equals(h.theme.selected(dark));
-                item.setBackground(new Glass(active?Glass.SELECT:Glass.WELL,dp(5)));
+                boolean active=independent&&dark==h.theme.dark&&palette.id.equals(h.theme.selected(dark));
+                item.setBackground(new Glass(active?Glass.ROW_ACTIVE:Glass.ROW,dp(5)));
                 for(int i=5;i<=6;i++){
                     ImageView v=new ImageView(d.c);v.setImageDrawable(new FileIcon(i==5,"txt",palette.colors[i]));
                     v.setPadding(dp(5),dp(5),dp(5),dp(5));item.addView(v,dp(43),dp(43));
                 }
                 item.addView(d.label(palette.label+"   ·   "+(dark?"Dark":"Light")+(active?"   ✓":""),15),d.flex());
                 item.setOnClickListener(v->{
-                    h.theme.selectPreset(dark,palette.id);h.p.edit().putBoolean("dark",dark).apply();h.theme=new Appearance(h);
-                    for(Desk desk:h.desks){desk.icons();for(Desk.Pane p:desk.panes)if(p.body instanceof Explorer)((Explorer)p.body).render();}
+                    h.theme.selectPreset(dark,palette.id);h.p.edit().putBoolean("dark",dark).putBoolean("separateFileIconPalette",true).apply();h.theme=new Appearance(h);
+                    Personalization.apply(h);
                     showPage(2);
                 });
                 LayoutParams params=new LayoutParams(-1,dp(49));params.bottomMargin=dp(5);body.addView(item,params);
@@ -199,7 +311,7 @@ final class Control extends LinearLayout {
             action("Task Manager","View running apps, memory, storage, network and process information.",()->TaskWindow.open(d));
             sub("These root commands apply to Android tasks outside the desktop.");
             action("List task IDs","Read the current task list.",()->h.runRoot(Privileged::tasks));
-            EditText id=new EditText(d.c);id.setHint("Task ID");id.setHintTextColor(0xffcbbfc3);id.setTextColor(d.ink);id.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);body.addView(id);
+            EditText id=new EditText(d.c);id.setHint("Task ID");id.setHintTextColor(0xffccc8cc);id.setTextColor(d.ink);id.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);body.addView(id);
             for(int i=0;i<3;i++){
                 int k=i;
                 action(new String[]{"Snap left","Snap right","Expand"}[k],"Request new bounds for the specified task.",()->{
